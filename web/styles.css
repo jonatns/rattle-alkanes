@@ -111,6 +111,11 @@ pre,code { font:13px/1.64 var(--mono); overflow-wrap:anywhere; white-space:pre-w
 pre { background:var(--tint); border-radius:6px; padding:14px; overflow:auto; max-height:360px; margin-top:12px; tab-size:2 }
 pre:empty { display:none }
 #source { white-space:pre; max-height:530px; min-height:230px; font-size:13px; counter-reset:line }
+.code-editor { font:13px/1.6 var(--mono); min-height:420px; tab-size:4; background:var(--tint) }
+#compileOutput { max-height:240px; min-height:110px; white-space:pre }
+#compileMethod { width:100% }
+#compileClaims:not(:empty) { margin-top:14px }
+#compileClaims div { border-top:1px solid var(--line); padding:10px 0 }
 #source span { display:block; width:max-content }
 #source span:before { counter-increment:line; content:counter(line); color:var(--muted); display:inline-block; width:3ch; margin-right:2ch; text-align:right; user-select:none }
 #source .comment { color:var(--green) }

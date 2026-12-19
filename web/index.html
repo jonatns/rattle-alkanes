@@ -15,7 +15,7 @@
       Rattle Alkanes
     </a>
     <nav aria-label="Main">
-      <a href="#explore">Explore</a><a href="#playground">Playground</a><a href="#verify">Verify</a><a href="#mcp">MCP</a>
+      <a href="#explore">Explore</a><a href="#playground">Playground</a><a href="#compile">Compile</a><a href="#verify">Verify</a><a href="#mcp">MCP</a>
     </nav>
     <div class="row"><span class="local">Local</span>
       <button id="theme" aria-label="Toggle light and dark theme" title="Toggle theme">
@@ -131,6 +131,58 @@
     </div>
   </section>
 
+  <section id="compile" hidden>
+    <div class="intro">
+      <div>
+        <div class="eyebrow">Pure-Rust Browser Compiler</div>
+        <h1>Compile .rt<span>.</span></h1>
+        <p>Edit Rattle Alkanes source, compile directly to Alkanes WASM in your browser, prove with Z3, and execute live.</p>
+      </div>
+      <select id="compileTemplate" aria-label="Starter template"></select>
+    </div>
+    <div class="split">
+      <section class="panel">
+        <div class="spread">
+          <h2>Source · main.rt</h2>
+          <span class="tag" id="compilerTag">WASM compiler</span>
+        </div>
+        <textarea id="rtEditor" class="code-editor space" rows="22" spellcheck="false" aria-label="Rattle Alkanes source"></textarea>
+        <div class="row actions">
+          <button id="compileRun" class="primary">Compile in Browser</button>
+          <button id="compileFmt">Format</button>
+          <button id="compileProve" disabled>Run Z3 Proofs</button>
+          <button id="compileDownload" disabled>Download .wasm</button>
+        </div>
+        <p id="compileStatus" class="small space" role="status"></p>
+        <div id="compileClaims"></div>
+      </section>
+      <section class="panel simulator">
+        <div class="spread">
+          <h2>Compiled output</h2>
+          <span id="compileMetrics" class="tag">Not compiled</span>
+        </div>
+        <div class="tabs space" id="compileTabs" aria-label="Compiled artifacts"></div>
+        <pre id="compileOutput"></pre>
+        <div class="line"></div>
+        <div class="spread">
+          <h2>Live WASM simulator</h2>
+          <button id="compileReset" disabled>Reset</button>
+        </div>
+        <p id="compileVmStatus" class="small" role="status">Compile a contract to execute its bytecode directly in the browser.</p>
+        <div id="compileCallBox" hidden>
+          <label class="block" for="compileMethod">Opcode method</label>
+          <select id="compileMethod"></select>
+          <div id="compileParams" class="fields space"></div>
+          <label class="block" for="compileIncoming">Incoming alkanes (optional, one per line: <code>block:tx:amount</code>)</label>
+          <textarea id="compileIncoming" rows="2" spellcheck="false" placeholder="2:1:20000000"></textarea>
+          <button id="compileExec" class="primary wide">Execute on Compiled WASM</button>
+        </div>
+        <p id="compileReceipt" role="status"></p>
+        <details open><summary>Live Storage</summary><pre id="compileStorage"></pre></details>
+      </section>
+    </div>
+  </section>
+
   <section id="verify" hidden>
     <div class="intro"><div><h1>Bytecode verifier<span>.</span></h1><p>Compare raw WASM against a local build, byte for byte.</p></div>
       <select id="verifyBuild" aria-label="Reference contract"></select></div>
@@ -160,6 +212,9 @@
         <p class="small">Streamable HTTP · Keep the server running</p><pre id="claude"></pre></section>
       <section class="panel"><div class="spread"><h2>Codex</h2><button data-copy="codex">Copy</button></div>
         <p class="small">stdio · Add to ~/.codex/config.toml</p><pre id="codex"></pre></section>
+      <section class="panel"><div class="spread"><h2>Rust CLI (ra)</h2><button data-copy="raInstall">Copy</button></div>
+        <p class="small">Installable pure-Rust binary + built-in stdio MCP</p><pre id="raInstall">cargo install --locked --path crates/rattle-alkanes-cli
+ra mcp</pre></section>
     </div>
     <section class="panel space">
       <div class="spread"><h2>Tool reference</h2><span class="local">/mcp</span></div>

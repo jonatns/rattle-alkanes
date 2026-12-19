@@ -1,0 +1,16 @@
+[package]
+name = "rattle-alkanes-compiler"
+description = "Pure-Rust Rattle-to-Alkanes WebAssembly compiler, Z3 SMT emitter, formatter, and TypeScript client generator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wasm-encoder = { workspace = true }
+wasmparser = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }

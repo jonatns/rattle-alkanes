@@ -5,11 +5,13 @@ import { callTool } from '../mcp/tools.mjs';
 import { bodyText, handleMcp, json, listen, localRequest } from '../mcp/server.mjs';
 
 const files = new Map([
-  ['/', ['index.html', 'text/html']],
-  ['/index.html', ['index.html', 'text/html']],
-  ['/styles.css', ['styles.css', 'text/css']],
-  ['/app.js', ['app.js', 'text/javascript']],
-  ['/host.mjs', ['../mcp/host.mjs', 'text/javascript']],
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/host.mjs', ['../mcp/host.mjs', 'text/javascript; charset=utf-8']],
+  ['/compiler/rattle_alkanes_wasm.js', ['compiler/rattle_alkanes_wasm.js', 'text/javascript; charset=utf-8']],
+  ['/compiler/rattle_alkanes_wasm_bg.wasm', ['compiler/rattle_alkanes_wasm_bg.wasm', 'application/wasm']],
 ]);
 
 export async function serve(req, res) {
@@ -24,7 +26,7 @@ export async function serve(req, res) {
       if (files.has(url)) {
         const [path, type] = files.get(url);
         const file = readFileSync(new URL(path, import.meta.url));
-        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' }).end(file);
+        res.writeHead(200, { 'Content-Type': type }).end(file);
         return;
       }
       if (url === '/api/contracts') return json(res, 200, catalog(true));

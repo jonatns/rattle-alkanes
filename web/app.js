@@ -344,7 +344,195 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   };
 }
 
-const views = ['explore', 'playground', 'verify', 'mcp'];
+let compilerMod = null, compiled = null, compiledBytes = null, compiledVm = null, compiledStorage = {};
+
+function fromBase64(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function loadCompiler() {
+  if (compilerMod) return compilerMod;
+  status('compileStatus', 'Loading pure-Rust WASM compiler…');
+  const mod = await import('./compiler/rattle_alkanes_wasm.js');
+  await mod.default();
+  compilerMod = mod;
+  const templates = JSON.parse(mod.list_templates());
+  $('compileTemplate').replaceChildren(...templates.map(t => new Option(`${t.title} (.rt)`, t.id)));
+  const byId = new Map(templates.map(t => [t.id, t]));
+  $('compileTemplate').onchange = () => {
+    const t = byId.get($('compileTemplate').value);
+    if (t) {
+      $('rtEditor').value = t.source;
+      runBrowserCompile();
+    }
+  };
+  $('compileTemplate').value = 'amm';
+  $('rtEditor').value = byId.get('amm').source;
+  status('compilerTag', 'Pure-Rust WASM · ready');
+  runBrowserCompile();
+  return mod;
+}
+
+function renderCompiledTabs(out, bytes) {
+  const tabs = [
+    ['proof.smt2', out.smt2],
+    ['abi.json', pretty(out.abi)],
+    ['client.ts', out.client_ts],
+    ['wasm.hex', hex(bytes)],
+  ];
+  $('compileTabs').replaceChildren();
+  for (const [label, text] of tabs) {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    btn.onclick = () => {
+      for (const b of $('compileTabs').children) b.setAttribute('aria-pressed', String(b === btn));
+      $('compileOutput').textContent = text;
+      $('compileOutput').scrollTo(0, 0);
+    };
+    $('compileTabs').append(btn);
+  }
+  $('compileTabs').firstElementChild.click();
+}
+
+function renderCompiledMethodForm() {
+  if (!compiled) return;
+  const idx = Number($('compileMethod').value || 0);
+  const method = compiled.abi.methods[idx];
+  if (!method) return;
+  const box = $('compileParams');
+  box.replaceChildren();
+  for (const p of method.params) {
+    const lbl = document.createElement('label');
+    lbl.textContent = `${p.name} (${p.type})`;
+    const inp = document.createElement('input');
+    inp.dataset.param = p.name;
+    inp.inputMode = 'numeric';
+    inp.value = p.name === 'dir' ? '0' : p.name === 'amount_in' ? '1000000' : p.name === 'min_out' ? '1' : '10';
+    lbl.append(inp);
+    box.append(lbl);
+  }
+  if (method.name === 'seed') $('compileIncoming').value = '2:1:20000000\n2:2:40000000';
+  else if (method.name === 'swap') $('compileIncoming').value = '2:1:1000000';
+  else $('compileIncoming').value = '';
+}
+
+function renderCompiledStorage() {
+  const entries = Object.entries(compiledStorage);
+  $('compileStorage').textContent = entries.length ? pretty(compiledStorage) : 'Empty';
+}
+
+function runBrowserCompile() {
+  if (!compilerMod) return;
+  $('compileClaims').replaceChildren();
+  const res = JSON.parse(compilerMod.compile_rattle($('rtEditor').value));
+  if (!res.ok) {
+    compiled = null;
+    compiledBytes = null;
+    compiledVm = null;
+    $('compileProve').disabled = $('compileDownload').disabled = $('compileReset').disabled = true;
+    $('compileCallBox').hidden = true;
+    status('compileMetrics', 'Compile error', true);
+    const e = res.error;
+    status('compileStatus', `line ${e.line}:${e.col}: ${e.message}` + (e.suggestion ? ` · hint: ${e.suggestion}` : ''), true);
+    return;
+  }
+  compiled = res;
+  compiledBytes = fromBase64(res.wasm_base64);
+  compiledStorage = {};
+  compiledVm = createHost(compiledBytes, ['2', '3']);
+  status('compileMetrics', `${fmt(res.wasm_size)} B · ${res.obligations.length} Z3 claims`);
+  status('compileStatus', `Compiled ${res.contract_name} in browser · sha256 ${res.sha256.slice(0, 16)}… · ${res.abi.methods.length} opcode(s)`);
+  renderCompiledTabs(res, compiledBytes);
+  $('compileProve').disabled = !res.obligations.length;
+  $('compileDownload').disabled = $('compileReset').disabled = false;
+  $('compileMethod').replaceChildren(...res.abi.methods.map((m, i) => new Option(`[${m.opcode}] ${m.name}(${m.params.map(p => p.name).join(', ')}) -> ${m.returns}`, String(i))));
+  $('compileCallBox').hidden = false;
+  renderCompiledMethodForm();
+  status('compileVmStatus', `Instantiated fresh ${res.contract_name} WASM in browser (${fmt(res.wasm_size)} B).`);
+  status('compileReceipt', '');
+  renderCompiledStorage();
+}
+
+$('compileRun').onclick = runBrowserCompile;
+$('compileFmt').onclick = () => {
+  if (!compilerMod) return;
+  const res = JSON.parse(compilerMod.format_rattle($('rtEditor').value));
+  if (!res.ok) {
+    status('compileStatus', `Format error line ${res.error.line}:${res.error.col}: ${res.error.message}`, true);
+    return;
+  }
+  $('rtEditor').value = res.formatted;
+  status('compileStatus', 'Formatted canonically.');
+};
+$('compileDownload').onclick = () => {
+  if (!compiled || !compiledBytes) return;
+  const blob = new Blob([compiledBytes], { type: 'application/wasm' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = compiled.contract_name.toLowerCase() + '.wasm';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('compileProve').onclick = async () => {
+  if (!compiled) return;
+  $('compileProve').disabled = true;
+  status('compileStatus', `Running Z3 on ${compiled.obligations.length} auto-synthesized QF_NIA obligation(s)…`);
+  $('compileClaims').replaceChildren();
+  try {
+    const { claims } = await api('/api/prove', { smt2: compiled.smt2 });
+    const unsat = claims.filter(c => c.verdict === 'unsat').length;
+    const allOk = unsat === claims.length;
+    status('compileStatus', `Z3 proved ${unsat} / ${claims.length} obligations (unsat)`, !allOk);
+    $('compileClaims').innerHTML = claims.map(c =>
+      `<div class="claim"><span>${escape(c.claim)}</span><code class="${c.verdict === 'unsat' ? 'good' : 'bad'}">${escape(c.verdict)}</code></div>`).join('');
+  } catch (e) {
+    status('compileStatus', e.message, true);
+  } finally {
+    $('compileProve').disabled = false;
+  }
+};
+$('compileMethod').onchange = renderCompiledMethodForm;
+$('compileReset').onclick = () => {
+  compiledStorage = {};
+  status('compileReceipt', 'Simulation storage cleared.');
+  renderCompiledStorage();
+};
+$('compileExec').onclick = () => {
+  if (!compiled || !compiledVm) return;
+  try {
+    const method = compiled.abi.methods[Number($('compileMethod').value || 0)];
+    const args = Array.from($('compileParams').querySelectorAll('input')).map(i => i.value.trim());
+    const inputs = [String(method.opcode), ...args];
+    const incoming = $('compileIncoming').value.split('\n').map(s => s.trim()).filter(Boolean).map(line => {
+      const [block, tx, value] = line.split(':').map(x => x.trim());
+      if (!block || !tx || !value) throw Error('Incoming alkane must be block:tx:amount');
+      return { block, tx, value };
+    });
+    const res = compiledVm.execute({ inputs, incoming_alkanes: incoming, storage: compiledStorage });
+    compiledStorage = res.storage;
+    const parts = [];
+    if (res.ok) {
+      parts.push(`OK · ${method.name}`);
+      if (res.return_data_hex) {
+        const raw = unhex(res.return_data_hex);
+        if (raw.length === 16) parts.push('return = ' + fmt(u128(raw)));
+        else parts.push(`return = ${raw.length} B (${res.return_data_hex.slice(0, 32)}…)`);
+      }
+      for (const t of res.outgoing_alkanes) parts.push(`sent ${fmt(BigInt(t.value))} of ${t.block}:${t.tx}`);
+    } else {
+      parts.push(`Reverted · ${res.error_message}`);
+    }
+    status('compileReceipt', parts.join(' · '), res.aborted);
+    renderCompiledStorage();
+  } catch (e) {
+    status('compileReceipt', e.message, true);
+  }
+};
+
+const views = ['explore', 'playground', 'compile', 'verify', 'mcp'];
 function route() {
   const [page, id] = location.hash.slice(1).split('/');
   const view = views.includes(page) ? page : 'explore';
@@ -360,6 +548,7 @@ function route() {
     if (view === 'playground') playground(c);
     else verifier(c);
   }
+  if (view === 'compile') loadCompiler().catch(e => status('compileStatus', e.message, true));
   if (view === 'mcp') connect();
   window.scrollTo(0, 0);
 }

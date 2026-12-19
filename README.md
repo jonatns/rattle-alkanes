@@ -1,5 +1,24 @@
 # rattle-alkanes
 
+## Pure-Rust CLI & Browser Compiler (`ra`)
+
+Install the single-binary Rattle Alkanes toolchain (zero LLVM, zero Node, zero handwritten WAT required) directly from source via Cargo:
+
+```sh
+cargo install --locked --path crates/rattle-alkanes-cli
+ra new my-amm --template amm
+cd my-amm
+ra build && ra prove && ra test
+```
+
+Workspace crates:
+- [`crates/rattle-alkanes-compiler`](crates/rattle-alkanes-compiler): Pure-Rust `.rt` → Alkanes `.wasm` compiler, automatic Z3 `QF_NIA` `.smt2` synthesizer, canonical formatter, and TypeScript `client.ts` generator (compiles to both native and `wasm32-unknown-unknown`).
+- [`crates/rattle-alkanes-vm`](crates/rattle-alkanes-vm): Embedded pure-Rust Alkanes WASM VM built on `wasmi`.
+- [`crates/rattle-alkanes-wasm`](crates/rattle-alkanes-wasm): `wasm-bindgen` browser bindings powering live in-browser `.rt` → `.wasm` compilation in the local Playground (`node web/serve.mjs` → `#compile`).
+- [`crates/rattle-alkanes-cli`](crates/rattle-alkanes-cli): Installable `ra` / `rattle-alkanes` binary (`new`, `build`, `prove`, `test`, `verify`, `client`, `fmt`, `doctor`, and built-in stdio `mcp` server).
+
+**Verification boundary:** `ra prove` runs local Z3 (`QF_NIA`) over the auto-synthesized mathematical proof obligations (`requires`/`ensures`/`prove!` and `u64` overflow/underflow/div-zero checks), while `ra test` executes the compiled `.wasm` in the embedded Alkanes VM. Neither proves host/indexer equivalence or replaces an independent audit.
+
 ## Constant-product AMM
 
 The [AMM example](amm/README.md) uses Rattle to check the 0.3% fee calculation, integer rounding, reserve product and minimum output. It includes an [offline swap demo](amm/demo/amm-demo.html), [proof note](amm/math/AMM-proof.pdf) and [Bitcoin regtest replay](amm/tests/replay.cjs). Use test assets only. Seed liquidity is permanently locked.

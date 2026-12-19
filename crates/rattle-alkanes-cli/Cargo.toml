@@ -1,0 +1,30 @@
+[package]
+name = "rattle-alkanes-cli"
+description = "Installable Rattle Alkanes CLI (ra): new, build, prove, test, verify, client, fmt, doctor, mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ra"
+path = "src/bin/ra.rs"
+
+[[bin]]
+name = "rattle-alkanes"
+path = "src/bin/rattle-alkanes.rs"
+
+[dependencies]
+rattle-alkanes-compiler = { workspace = true }
+rattle-alkanes-vm = { workspace = true }
+clap = { workspace = true }
+flate2 = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
