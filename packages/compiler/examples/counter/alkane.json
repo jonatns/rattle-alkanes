@@ -1,0 +1,13 @@
+{
+  "name": "Counter",
+  "storage": { "count": { "key": "/count", "bytes": 16, "max": 1000000000 } },
+  "errors": { "limit": "counter limit exceeded", "initialized": "already initialized" },
+  "methods": [
+    { "opcode": 0, "name": "initialize", "params": [], "incoming": 0, "returns": "void", "dispatch": "init", "storage": "count" },
+    { "opcode": 1, "name": "increment", "params": ["delta"], "incoming": 0, "returns": "u128", "dispatch": "update", "storage": "count", "kernel": "add", "error": "limit" },
+    { "opcode": 2, "name": "get", "params": [], "incoming": 0, "returns": "u128", "dispatch": "get", "storage": "count" }
+  ],
+  "kernels": [
+    { "name": "add", "params": ["count", "delta"], "requires": "(and (<= count 1000000000) (<= delta 1000000000))", "ensures": "(+ count delta)" }
+  ]
+}

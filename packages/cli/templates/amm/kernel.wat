@@ -1,0 +1,10 @@
+(module
+  (func $main::quote (param $x i64) (param $y i64) (param $dx i64) (result i64)
+    (local $effective i64)
+    (local.set $effective (i64.mul (local.get $dx) (i64.const 997)))
+    (i64.div_u (i64.mul (local.get $effective) (local.get $y))
+               (i64.add (i64.mul (local.get $x) (i64.const 1000)) (local.get $effective))))
+  (func $main::swap (param i64 i64 i64 i64) (result i64)
+    (local $q i64)
+    (local.set $q (call $main::quote (local.get 0) (local.get 1) (local.get 2)))
+    (select (i64.const 0) (local.get $q) (i64.lt_u (local.get $q) (local.get 3)))))

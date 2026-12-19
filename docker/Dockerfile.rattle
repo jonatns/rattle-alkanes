@@ -1,0 +1,36 @@
+# Build from the repository root with --platform linux/amd64.
+# Both releases need AVX2 at runtime. Emulation alone may not provide it.
+FROM node:24-trixie-slim
+ARG TARGETARCH
+ARG RATTLE_URL=https://github.com/mikamika06/rattleup/releases/download/rattle-3237c1496/rattle-x86_64-linux.tar.zst
+ARG RATTLE_SHA256=71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
+ARG RATTLE_WASM_URL=https://github.com/mikamika06/rattle-wasm/releases/download/v0.1.0/rattle-wasm-v0.1.0-x86_64-linux.tar.gz
+ARG RATTLE_WASM_SHA256=f850ab252b619847315a3323addbf1b80893e7372665dde3297132023f85b10e
+ENV RATTLE_HOME=/opt/rattle RATTLE_WASM_HOME=/opt/rattle-wasm
+ENV PATH="/opt/rattle/bin:/opt/rattle-wasm/bin:${PATH}"
+
+RUN test "$TARGETARCH" = amd64 && apt-get update && apt-get install -y --no-install-recommends \
+    bash ca-certificates curl zstd python3 z3 wabt binaryen build-essential libgmp10 libuv1t64 \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    curl --fail --location --retry 3 "$RATTLE_URL" -o /tmp/compiler.tar.zst; \
+    echo "$RATTLE_SHA256  /tmp/compiler.tar.zst" | sha256sum --check --strict; \
+    curl --fail --location --retry 3 "$RATTLE_WASM_URL" -o /tmp/backend.tar.gz; \
+    echo "$RATTLE_WASM_SHA256  /tmp/backend.tar.gz" | sha256sum --check --strict; \
+    mkdir -p "$RATTLE_HOME" "$RATTLE_WASM_HOME"; \
+    tar --zstd -xf /tmp/compiler.tar.zst --strip-components=1 -C "$RATTLE_HOME"; \
+    tar -xzf /tmp/backend.tar.gz --strip-components=1 -C "$RATTLE_WASM_HOME"; \
+    test -x "$RATTLE_HOME/bin/rattle-run"; test -x "$RATTLE_WASM_HOME/bin/rattle-wasm-build"; \
+    rm /tmp/compiler.tar.zst /tmp/backend.tar.gz
+
+WORKDIR /opt/ra
+COPY packages/ packages/
+COPY contract/src/ contract/src/
+COPY contract/proofs/ contract/proofs/
+COPY amm/contract/src/ amm/contract/src/
+COPY amm/contract/proofs/ amm/contract/proofs/
+COPY amm/math/quote.smt2 amm/math/
+COPY amm/tests/host.cjs amm/tests/
+RUN ln -s /opt/ra/packages/cli/ra.mjs /usr/local/bin/ra
+WORKDIR /project
+CMD ["ra", "--help"]

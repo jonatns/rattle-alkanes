@@ -1,0 +1,263 @@
+#![total]
+
+// Pure arithmetic and successful transitions. The WAT adapter checks the
+// domains, deadlines, actual incoming IDs and user minima before committing.
+// Native proof obligations are separate from the Z3 lemmas in ../../math.
+use std::marker::Model;
+
+#[derive(Copy)]
+pub struct Wide {
+    lo: u64,
+    hi: u64,
+}
+
+impl Model for Wide {
+    ghost Value = { ℕ };
+    ghost Wide = { λ lo hi. lo + 18446744073709551616 * hi };
+}
+
+fn word(n: u64) -> Wide
+    ensures { result ≡ n }
+{
+    Wide { lo: n, hi: 0 }
+}
+
+fn lt(a: Wide, b: Wide) -> bool
+    ensures { result ≡ true → a < b }
+    ensures { result ≡ false → b ≤ a }
+{
+    a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo)
+}
+
+// Return the carry separately. Only individual limbs wrap.
+fn add(a: Wide, b: Wide) -> (Wide, u64)
+    ensures { result.1 ≤ 1 }
+    ensures { result.0 + 340282366920938463463374607431768211456 * result.1 ≡ a + b }
+{
+    let lo = a.lo.wrapping_add(b.lo);
+    let carry = if lo < a.lo { 1 } else { 0 };
+    let h = a.hi.wrapping_add(b.hi);
+    let hi = h.wrapping_add(carry);
+    (Wide { lo, hi }, if h < a.hi || hi < carry { 1 } else { 0 })
+}
+
+fn sub(a: Wide, b: Wide) -> Wide
+    requires { b ≤ a }
+    ensures { result + b ≡ a }
+{
+    let borrow = if a.lo < b.lo { 1 } else { 0 };
+    Wide { lo: a.lo.wrapping_sub(b.lo), hi: a.hi - b.hi - borrow }
+}
+
+pub fn mul_wide_u64(a: u64, b: u64) -> Wide
+    ensures { result ≡ a * b }
+{
+    let al = a % 4294967296;
+    let ah = a / 4294967296;
+    let bl = b % 4294967296;
+    let bh = b / 4294967296;
+    let ll = al * bl;
+    let lh = al * bh;
+    let hl = ah * bl;
+    let mid = ll / 4294967296 + lh % 4294967296 + hl % 4294967296;
+    let lo = ll % 4294967296 + (mid % 4294967296) * 4294967296;
+    let hi = ah * bh + lh / 4294967296 + hl / 4294967296 + mid / 4294967296;
+    Wide { lo, hi }
+}
+
+// Low and high 128-bit halves of an exact 256-bit product.
+fn mul(a: Wide, b: Wide) -> (Wide, Wide)
+    ensures { result.0 + 340282366920938463463374607431768211456 * result.1 ≡ a * b }
+{
+    let ll = mul_wide_u64(a.lo, b.lo);
+    let hh = mul_wide_u64(a.hi, b.hi);
+    let middle = Wide { lo: ll.hi, hi: hh.lo };
+    let (m, c) = add(middle, mul_wide_u64(a.hi, b.lo));
+    let (n, d) = add(m, mul_wide_u64(a.lo, b.hi));
+    (Wide { lo: ll.lo, hi: n.lo }, Wide { lo: n.hi, hi: hh.hi + c + d })
+}
+
+// Restoring division with a 128-bit remainder. A quotient outside u128
+// saturates. It cannot be the limiting contribution in an accepted add.
+fn divide(a: Wide, b: Wide, d: Wide) -> (Wide, Wide)
+    requires { 0 < d }
+    requires { d < 10633823966279326983230456482242756608 }
+    ensures { a * b / d < 340282366920938463463374607431768211456 →
+              result.0 * d + result.1 ≡ a * b }
+    ensures { result.1 < d }
+    ensures { 340282366920938463463374607431768211456 ≤ a * b / d →
+              result.0 ≡ 340282366920938463463374607431768211455 }
+{
+    let (low, high) = mul(a, b);
+    if !lt(high, d) {
+        return (Wide { lo: 18446744073709551615, hi: 18446744073709551615 }, word(0));
+    }
+    let mut q = low;
+    let mut r = high;
+    for _i in 0..128 {
+        let (shifted, bit) = add(q, q);
+        let (twice, _) = add(r, r);
+        let (z, _) = add(twice, word(bit));
+        if lt(z, d) {
+            q = shifted;
+            r = z;
+        } else {
+            q = add(shifted, word(1)).0;
+            r = sub(z, d);
+        }
+    }
+    (q, r)
+}
+
+pub fn mul_div_floor_u128(a: Wide, b: Wide, d: Wide) -> Wide
+    requires { 0 < d }
+    requires { d < 10633823966279326983230456482242756608 }
+    ensures { a * b / d < 340282366920938463463374607431768211456 → result ≡ a * b / d }
+    ensures { 340282366920938463463374607431768211456 ≤ a * b / d →
+              result ≡ 340282366920938463463374607431768211455 }
+{
+    divide(a, b, d).0
+}
+
+pub fn mul_div_ceil_u128(a: Wide, b: Wide, d: Wide) -> Wide
+    requires { 0 < d }
+    requires { d < 10633823966279326983230456482242756608 }
+    requires { a * b ≤ d * 340282366920938463463374607431768211455 }
+    ensures { result ≡ (a * b + d - 1) / d }
+    ensures { a * b ≤ result * d }
+    ensures { result * d < a * b + d }
+{
+    let (q, r) = divide(a, b, d);
+    if lt(word(0), r) { add(q, word(1)).0 } else { q }
+}
+
+pub fn isqrt_u256(x: Wide, y: Wide) -> Wide
+    requires { x < 5192296858534827628530496329220096 }
+    requires { y < 5192296858534827628530496329220096 }
+    ensures { result * result ≤ x * y }
+    ensures { x * y < (result + 1) * (result + 1) }
+    ensures { result < 5192296858534827628530496329220096 }
+{
+    let (lo, hi) = mul(x, y);
+    let mut root = word(0);
+    let mut step = Wide { lo: 0, hi: 140737488355328 };
+    for _i in 0..112 {
+        let t = add(root, step).0;
+        let (l, h) = mul(t, t);
+        if lt(h, hi) || (!lt(hi, h) && !lt(lo, l)) {
+            root = t;
+        }
+        step = Wide { lo: step.lo / 2 + (step.hi % 2) * 9223372036854775808, hi: step.hi / 2 };
+    }
+    root
+}
+
+// (total supply, shares transferred to the initializer)
+pub fn initialize(x: Wide, y: Wide) -> (Wide, Wide)
+    requires { x < 5192296858534827628530496329220096 }
+    requires { y < 5192296858534827628530496329220096 }
+    requires { 1002001 ≤ x * y }
+    ensures { result.0 * result.0 ≤ x * y }
+    ensures { x * y < (result.0 + 1) * (result.0 + 1) }
+    ensures { 0 < result.1 }
+    ensures { result.0 ≡ result.1 + 1000 }
+{
+    let l = isqrt_u256(x, y);
+    (l, sub(l, word(1000)))
+}
+
+pub fn quote(x: Wide, y: Wide, dx: Wide) -> Wide
+    requires { 0 < x }
+    requires { 0 < y }
+    requires { 0 < dx }
+    requires { x + dx < 5192296858534827628530496329220096 }
+    requires { y < 5192296858534827628530496329220096 }
+    ensures { result ≡ (997 * dx * y) / (1000 * x + 997 * dx) }
+    ensures { result < y }
+    ensures { x * y < (x + dx) * (y - result) }
+{
+    let e = mul(dx, word(997)).0;
+    let d = add(mul(x, word(1000)).0, e).0;
+    mul_div_floor_u128(e, y, d)
+}
+
+pub fn swap(x: Wide, y: Wide, dx: Wide, minimum: Wide) -> Wide
+    requires { 0 < x }
+    requires { 0 < y }
+    requires { 0 < dx }
+    requires { 0 < minimum }
+    requires { x + dx < 5192296858534827628530496329220096 }
+    requires { y < 5192296858534827628530496329220096 }
+    ensures { result ≡ 0 → (997 * dx * y) / (1000 * x + 997 * dx) < minimum }
+    ensures { 0 < result → minimum ≤ result }
+    ensures { 0 < result → result ≡ (997 * dx * y) / (1000 * x + 997 * dx) }
+    ensures { 0 < result → x * y < (x + dx) * (y - result) }
+{
+    let q = quote(x, y, dx);
+    if lt(q, minimum) { word(0) } else { q }
+}
+
+// Zero signals rejection. Saturating either oversized candidate before
+// taking the minimum never changes an accepted mint.
+pub fn mint_amount(x: Wide, y: Wide, supply: Wide, dx: Wide, dy: Wide) -> Wide
+    requires { 0 < x }
+    requires { 0 < y }
+    requires { x < 5192296858534827628530496329220096 }
+    requires { y < 5192296858534827628530496329220096 }
+    requires { 1000 ≤ supply }
+    requires { supply < 5192296858534827628530496329220096 }
+    ensures { result ≤ dx * supply / x }
+    ensures { result ≤ dy * supply / y }
+    ensures { result + supply < 5192296858534827628530496329220096 }
+    ensures { 0 < result → dx * supply / x ≤ dy * supply / y → result ≡ dx * supply / x }
+    ensures { 0 < result → dy * supply / y ≤ dx * supply / x → result ≡ dy * supply / y }
+{
+    let a = mul_div_floor_u128(dx, supply, x);
+    let b = mul_div_floor_u128(dy, supply, y);
+    let s = if lt(a, b) { a } else { b };
+    let (next, carry) = add(supply, s);
+    if carry != 0 || next.hi >= 281474976710656 { word(0) } else { s }
+}
+
+// Per-asset consumption and refund, applied to both sides with the same
+// successful mint. The adapter rejects either updated reserve above u112.
+pub fn add_liquidity(x: Wide, supply: Wide, dx: Wide, s: Wide) -> (Wide, Wide)
+    requires { 0 < x }
+    requires { x < 5192296858534827628530496329220096 }
+    requires { 1000 ≤ supply }
+    requires { s + supply < 5192296858534827628530496329220096 }
+    requires { 0 < s }
+    requires { s ≤ dx * supply / x }
+    ensures { result.0 ≡ (s * x + supply - 1) / supply }
+    ensures { 0 < result.0 }
+    ensures { result.0 + result.1 ≡ dx }
+    ensures { x * (supply + s) ≤ (x + result.0) * supply }
+{
+    let used = mul_div_ceil_u128(s, x, supply);
+    (used, sub(dx, used))
+}
+
+// Per-asset redemption. Both outputs must be positive to commit.
+pub fn remove_liquidity(x: Wide, supply: Wide, s: Wide) -> Wide
+    requires { 0 < x }
+    requires { x < 5192296858534827628530496329220096 }
+    requires { supply < 5192296858534827628530496329220096 }
+    requires { 0 < s }
+    requires { s + 1000 ≤ supply }
+    ensures { result ≡ s * x / supply }
+    ensures { result < x }
+    ensures { 1000 ≤ supply - s }
+    ensures { x * (supply - s) ≤ (x - result) * supply }
+{
+    mul_div_floor_u128(s, x, supply)
+}
+
+fn main() {
+    let x = word(2100000000000000);
+    let (supply, _) = initialize(x, x);
+    let dx = word(10000);
+    let _ = swap(x, x, dx, word(1));
+    let _ = mint_amount(x, x, supply, dx, dx);
+    let _ = add_liquidity(x, supply, dx, dx);
+    let _ = remove_liquidity(x, supply, dx);
+}

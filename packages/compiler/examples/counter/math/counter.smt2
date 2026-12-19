@@ -1,0 +1,6 @@
+(set-logic QF_LIA)
+(declare-const count Int)
+(declare-const delta Int)
+(assert (and (<= 0 count 1000000000) (<= 0 delta 1000000000)))
+(assert (not (and (<= count (+ count delta)) (<= (+ count delta) 2000000000))))
+(check-sat)

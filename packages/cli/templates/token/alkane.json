@@ -1,0 +1,13 @@
+{
+  "name": "Token",
+  "storage": { "supply": { "key": "/supply", "bytes": 16, "max": 2100000000000000 } },
+  "errors": { "limit": "mint cap reached" },
+  "methods": [
+    { "opcode": 0, "name": "initialize", "params": [], "incoming": 0, "returns": "void", "dispatch": "init", "storage": "supply" },
+    { "opcode": 77, "name": "mint", "params": [], "incoming": 0, "returns": "void", "dispatch": "mint", "storage": "supply", "kernel": "next_supply" },
+    { "opcode": 101, "name": "totalSupply", "params": [], "incoming": 0, "returns": "u128", "dispatch": "get", "storage": "supply" }
+  ],
+  "kernels": [
+    { "name": "next_supply", "params": ["supply"], "requires": "(<= supply 2100000000000000)", "ensures": "(ite (<= supply 2099900000000000) (+ supply 100000000000) supply)" }
+  ]
+}
