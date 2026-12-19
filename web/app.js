@@ -312,8 +312,11 @@ async function connect() {
   $('test').disabled = true;
   try {
     status('claude', 'claude mcp add --transport http rattle-alkanes ' + location.origin + '/mcp');
-    const { server } = await api('/api/setup');
-    status('codex', '[mcp_servers.rattle-alkanes]\ncommand = "node"\nargs = [' + JSON.stringify(server) + ']');
+    const setup = await api('/api/setup');
+    if (setup.hosted) examples.verify_bytecode = { reference: amm, target_hex: '0061736d01000000' };
+    status('codex', setup.hosted
+      ? '[mcp_servers.rattle-alkanes]\ncommand = "ra"\nargs = ["mcp"]'
+      : '[mcp_servers.rattle-alkanes]\ncommand = "node"\nargs = [' + JSON.stringify(setup.server) + ']');
     await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'playground', version: '1' } });
     await rpc('notifications/initialized');
     const { tools } = await rpc('tools/list');
@@ -554,6 +557,9 @@ function route() {
 }
 
 async function start() {
+  const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+  const envBadge = document.querySelector('header .local');
+  if (envBadge) envBadge.textContent = isLocal ? 'Local' : 'Live';
   const data = await api('/api/contracts');
   contracts = new Map(data.map(c => [c.id, c]));
   for (const select of ['estimateBuild', 'playBuild', 'verifyBuild']) {

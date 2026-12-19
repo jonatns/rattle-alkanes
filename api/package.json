@@ -1,0 +1,8 @@
+{
+  "name": "rattle-alkanes-vercel-api",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "z3-solver": "5.5.0"
+  }
+}

@@ -1,5 +1,8 @@
 node_modules/
 /target/
+/web-dist/
+/api/node_modules/
+.vercel
 *.psbt
 *.hex
 plan.json

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm --prefix api install --omit=dev",
+  "buildCommand": "node web/build-static.mjs",
+  "outputDirectory": "web-dist",
+  "functions": {
+    "api/*.mjs": {
+      "maxDuration": 30,
+      "memory": 1024,
+      "includeFiles": "{dist/**,amm/dist/**,amm/math/**,amm/contract/**,amm/records/**,amm-v2/dist/**,amm-v2/math/**,amm-v2/contract/**,amm-v2/README.md,contract/**,records/**,mcp/**,api/node_modules/z3-solver/**}"
+    }
+  },
+  "rewrites": [
+    { "source": "/mcp", "destination": "/api/mcp" },
+    { "source": "/api/contracts", "destination": "/api/contracts.json" },
+    { "source": "/api/setup", "destination": "/api/setup.json" },
+    { "source": "/api/wasm/:id", "destination": "/api/wasm/:id.wasm" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+        }
+      ]
+    },
+    {
+      "source": "/api/wasm/(.*)",
+      "headers": [
+        { "key": "Content-Type", "value": "application/wasm" }
+      ]
+    },
+    {
+      "source": "/compiler/(.*)\\.wasm",
+      "headers": [
+        { "key": "Content-Type", "value": "application/wasm" }
+      ]
+    }
+  ]
+}
