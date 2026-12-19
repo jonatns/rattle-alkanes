@@ -1,0 +1,50 @@
+#![total]
+
+// Units are indivisible. Reverse trades exchange the roles of x and y.
+// Keep the full input in the pool. Apply 997/1000 only to the price.
+pub fn quote(x: u64, y: u64, dx: u64) -> u64
+    requires { 0 < x }
+    requires { 0 < y }
+    requires { 0 < dx }
+    requires { x + dx ≤ 100000000 }
+    requires { y ≤ 100000000 }
+    ensures { result ≡ (dx * 997 * y) / (x * 1000 + dx * 997) }
+    ensures { result < y }
+    ensures { result * (x * 1000 + dx * 997) ≤ dx * 997 * y }
+    ensures { dx * 997 * y < (result + 1) * (x * 1000 + dx * 997) }
+    ensures { 1000 * x * y ≤ (x * 1000 + dx * 997) * (y - result) }
+    ensures { x * y ≤ (x + dx) * (y - result) }
+{
+    let effective = dx * 997;
+    let denominator = x * 1000 + effective;
+    let numerator = effective * y;
+    let q = numerator / denominator;
+    prove! { q < y };
+    prove! { q * denominator ≤ numerator };
+    prove! { numerator < (q + 1) * denominator };
+    prove! { 997 * (x + dx) * q ≤ q * denominator };
+    prove! { q * (x + dx) ≤ dx * y };
+    q
+}
+
+// The adapter rejects zero without making a transfer or writing storage.
+pub fn swap(x: u64, y: u64, dx: u64, minimum: u64) -> u64
+    requires { 0 < x }
+    requires { 0 < y }
+    requires { 0 < dx }
+    requires { x + dx ≤ 100000000 }
+    requires { y ≤ 100000000 }
+    requires { 0 < minimum }
+    ensures { result < y }
+    ensures { result ≡ 0 → (dx * 997 * y) / (x * 1000 + dx * 997) < minimum }
+    ensures { 0 < result → minimum ≤ result }
+    ensures { 0 < result → result ≡ (dx * 997 * y) / (x * 1000 + dx * 997) }
+    ensures { 0 < result → x * y ≤ (x + dx) * (y - result) }
+{
+    let q = quote(x, y, dx);
+    if q < minimum { 0 } else { q }
+}
+
+fn main() {
+    let _ = swap(1000000, 2000000, 10000, 1);
+}

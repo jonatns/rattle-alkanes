@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Rattle Alkanes · Swap lab</title>
+<style>
+:root{--paper:#f7f5ec;--ink:#1b1c19;--muted:#595a54;--line:#cdcec6;--accent:#be380b;--hot:#ff956f;--mint:#a2f3bd;--mono:Consolas,'Liberation Mono',monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.48 Arial,sans-serif}
+main{width:min(90%,1090px);margin:auto;padding:26px 0 42px}
+.flex,header,footer,summary{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid var(--ink);padding-bottom:19px}
+.logo{display:flex;align-items:center;gap:9px;font-size:clamp(22px,2.3vw,32px);letter-spacing:-.06em;font-weight:700;line-height:1}
+.logo svg{color:var(--accent);height:1.17em}
+.tag,summary{font:600 13px/1.35 var(--mono);text-transform:uppercase;letter-spacing:.055em}
+.tag::before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:8px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(40px,5vw,62px);letter-spacing:-.065em;line-height:1.08;margin:29px 0 8px}
+h1 span{color:var(--accent)}
+.lead{font-size:clamp(16px,1.7vw,20px);color:var(--muted);letter-spacing:-.018em}
+.lab{display:grid;grid-template-columns:0.95fr 1.1fr;margin:27px 0 22px;gap:clamp(20px,4vw,58px);align-items:center}
+form,section{min-width:0}
+button,input,output{font:600 16px/1.3 var(--mono);border:0;color:inherit}
+button{background:transparent;cursor:pointer;border-radius:6px;min-height:44px;padding:9px 13px}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #2d65cf;outline-offset:2px}
+.switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#e4e3d9;padding:4px;border-radius:9px}
+.switch button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+label,.small{font-size:15px;font-weight:600}
+label{display:block;margin:14px 0 6px}
+.field{display:flex;align-items:center;gap:10px;border-radius:7px;background:#fffef9;border:1px solid #bdc0b5;padding-right:16px;font:700 16px var(--mono)}
+input{background:transparent;min-width:0;width:100%;padding:12px 15px;font-size:21px;border-radius:6px}
+#quote{font-size:19px}
+.quote{margin:13px 0 9px}
+.minimum{margin-bottom:5px}
+.minimum label{margin:0}
+#tight{font-size:14px;color:var(--accent);text-align:right;padding:0;text-decoration:underline;text-underline-offset:4px}
+#run{background:var(--accent);color:#fff;width:100%;padding:15px 18px;margin-top:19px}
+#run:hover:enabled{background:#982803}
+#help{margin-top:9px;font-size:14px;color:var(--muted)}
+#help[data-bad=true]{color:var(--accent)}
+.panel{background:var(--ink);color:var(--paper);border-radius:15px;padding:clamp(20px,2.6vw,34px)}
+#status{font-size:clamp(26px,2.5vw,33px);line-height:1.1;letter-spacing:-.04em}
+#status[data-state=ok]{color:var(--mint)}
+#status[data-state=no]{color:var(--hot)}
+#reset{color:var(--paper);font-size:14px;min-height:42px;padding:6px 0 6px 6px}
+#reset:hover{text-decoration:underline}
+#receipt{margin:6px 0 23px;color:#d5d6cf;min-height:3em}
+table{border-collapse:collapse;width:100%;font:15px/1.4 var(--mono);font-variant-numeric:tabular-nums}
+th,td{font-weight:500;text-align:right;border-bottom:1px solid #484a44;padding:10px 0}
+th:first-child{text-align:left}
+thead th,.light{font-size:13px;color:#c5c7bf}
+.product{margin-top:17px}
+.product h3{font-size:16px;margin:0 0 9px}
+.product p{font:16px/1.7 var(--mono)}
+.product b{font-weight:500}
+#after{color:var(--mint)}
+footer{align-items:flex-start;border-top:1px solid var(--line);padding-top:16px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+details{border-top:1px solid var(--line);margin-top:16px}
+summary{padding:16px 0;cursor:pointer}
+summary:after{content:'+'}
+details[open]>summary:after{content:'−'}
+details p{max-width:820px;margin-bottom:12px}
+code,pre{font:14px/1.5 var(--mono);overflow-wrap:anywhere;white-space:pre-wrap}
+@media(max-width:840px){main{max-width:540px;padding-top:19px}.lab{grid-template-columns:1fr}.tag{font-size:11px}.lead{font-size:16px}h1{margin-top:21px;font-size:40px}.lab{margin-top:20px}.panel{padding:22px}footer{gap:5px}}
+@media(max-width:480px){header{gap:4px}.logo{font-size:19px;gap:5px}.tag{font-size:10px;letter-spacing:0}.tag:before{width:7px;height:7px;margin-right:4px}h1{font-size:35px}.panel{padding:17px}table{font-size:13px}.product p{font-size:14px}#status{font-size:23px}.small,label{font-size:14px}#tight{font-size:13px}#quote{font-size:16px}.flex{gap:6px}.lab{margin:19px 0}#receipt{min-height:0;margin-bottom:15px}}
+@media(max-width:370px){.tag{max-width:72px}.logo{font-size:18px}table{font-size:12px}.light,thead th{font-size:11px}#tight{font-size:12px}.product p{font-size:13px}.panel{padding:13px}#status{font-size:21px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="logo"><svg viewBox="0 0 38 35" fill="currentColor" aria-hidden="true"><path d="M9 2h20l8 8-8 8H14l-6 6H0l12-12h14l2-2-2-2H3Z"/><path d="M15 20h13l10 13H27l-5-7H11l-7 7H0Z"/></svg>Rattle Alkanes</div>
+<div class="tag">Local simulation</div>
+</header>
+<h1>Swap tokens. <span>Check the math.</span></h1>
+<p class="lead">Each accepted swap must keep the product of the two reserves from falling.</p>
+<div class="lab">
+<form id="trade" novalidate>
+<div class="switch" role="group" aria-label="Swap direction">
+<button id="ab" type="button" aria-pressed="true">A → B</button>
+<button id="ba" type="button" aria-pressed="false">B → A</button>
+</div>
+<label for="amount">Amount in</label>
+<div class="field"><input id="amount" inputmode="numeric" maxlength="12" autocomplete="off" value="1000000"><span id="from">A</span></div>
+<div class="flex quote"><span class="small">Next quote</span><output id="quote" for="amount">—</output></div>
+<div class="flex minimum"><label for="min">Minimum output</label><button id="tight" type="button" disabled>Set to quote + 1</button></div>
+<div class="field"><input id="min" inputmode="numeric" maxlength="12" autocomplete="off" value="1"><span id="to">B</span></div>
+<button id="run" type="submit" class="flex" disabled><span>Simulate swap</span><span aria-hidden="true">→</span></button>
+<p id="help" aria-live="polite">Checking the contract…</p>
+<noscript>Enable JavaScript in a current browser to run this local test.</noscript>
+</form>
+<section class="panel" aria-live="polite" aria-label="Last swap and reserves">
+<div class="flex"><h2 id="status">Pool 2:3</h2><button id="reset" disabled>Reset ↺</button></div>
+<p id="receipt">Loading the local module…</p>
+<table aria-label="Reserve balances in raw units">
+<thead><tr><th>Reserve</th><th>Before</th><th>After</th></tr></thead>
+<tbody>
+<tr><th>A <span class="light">2:1</span></th><td id="a0">—</td><td id="a1">—</td></tr>
+<tr><th>B <span class="light">2:2</span></th><td id="b0">—</td><td id="b1">—</td></tr>
+</tbody></table>
+<div class="product"><h3>Reserve product · A × B</h3>
+<p class="flex"><span class="light">Before</span><b id="before">—</b></p>
+<p class="flex"><span class="light">After</span><b id="after">—</b></p>
+</div>
+</section>
+</div>
+<footer><span>Raw token units · 0.30% trading fee · Test pool 2:3</span><span>Runs offline in WebAssembly. No wallet or live trades.</span></footer>
+<details><summary>How the test works</summary>
+<p>The browser starts a fresh pool using the same IDs and initial reserves as the regtest setup. It calls the embedded contract to initialize, get a quote, attempt a swap and read reserves. The host applies only successful storage writes. Reset clears this local state.</p>
+<p>The input reserve after a trade and the output reserve before it must each be at most 100,000,000 raw units. The pool keeps the full input, prices the trade using 99.7% of that amount and rounds the result down. A positive minimum protects against receiving less than requested.</p>
+<p>Rattle checks the bounded source arithmetic, including the output floor, minimum and reserve product. The proof does not cover the compiler, WebAssembly adapter, browser host or Bitcoin settlement. This experimental pool has no liquidity withdrawal method.</p>
+<details><summary>Why rounding down matters</summary>
+<p>For input reserve x, output reserve y and deposit d, set D = 1000x + 997d. The quote q is 997dy divided by D, rounded down. Write r for the remainder.</p>
+<p><code>1000 × [(x + d)(y − q) − xy] = r + 3d(y − q)</code></p>
+<p>The right side is positive. The remainder cannot be negative, and the pool always keeps some of the output asset. With 1,000 units on each side and 10 deposited, paying 9 raises the product to 1,000,910. Rounding up to 10 would reduce it to 999,900.</p>
+</details>
+<details><summary>Recorded proof results</summary><pre>Rattle source and proof prelude
+07c8decaf8ff94918ce9866b63678b4f82424334054916877aa6c3d7d2b53e84  contract/src/main.rt
+24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f  contract/proofs/Lib.antt
+Running rattle-run --proved --name amm contract
+PASS  Rattle checked the quote and swap clauses and ran the native example.
+PASS  Rattle rejected amm_round_up for a failed proof obligation in quote.
+PASS  Rattle rejected amm_ignore_minimum for a failed proof obligation in swap.
+
+
+&gt; rattle-alkanes-amm@0.1.0 math
+&gt; sh math/check.sh &amp;&amp; python3 math/wasm.py
+
+Z3 version 4.13.4 - 64 bit
+1. Positive denominator and numerator strictly below denominator times y
+unsat
+2. Floor division, remainder range and dust threshold
+unsat
+3. The output reserve stays positive and cannot increase
+unsat
+4. Fee-adjusted product inequality with exact rounding slack
+unsat
+5. q is exactly the largest integer payout satisfying the fee inequality
+unsat
+6. The actual reserve product strictly increases when the pool keeps the fee
+unsat
+7. All quote intermediates and reserve updates fit unsigned 64-bit values
+unsat
+8. Reserve products and scaled terms for checking the inequalities fit u64
+unsat
+9. Rounding up can reduce the reserve product (expect sat)
+sat
+((x 1000)
+ (y 1000)
+ (dx 10)
+ (q 9)
+ (rounded-up 10)
+ (k-before 1000000)
+ (k-after 1000910)
+ (bad-product 999900))
+PASS  Eight universal claims checked. Rounding-up counterexample confirmed.
+Contract SHA-256 82f9e67e6dcf962109bbeedc10aed884554c07012dbe2b2c50947c930f7d8511
+Optimized WASM function 5 evaluates (div (* y (* dx 997)) (+ (* x 1000) (* dx 997)))
+PASS  Checked all intermediate u64 ranges, nonzero division and exact quote equivalence.
+Z3 counterexample query: unsat
+PASS  Changing the compiled factor from 997 to 998 violates the specification.
+sat
+((x 1000000)
+ (y 2000000)
+ (dx 10000)
+ (actual 19762)
+ (expected 19743))
+
+
+&gt; rattle-alkanes-amm@0.1.0 test
+&gt; node tests/host.cjs &amp;&amp; node tests/replay.cjs
+
+PASS 15249 WASM host calls, including 5,000 alternating trades checked against an independent binary search.
+PASS A 2:1 mint split into change, seed and swap input
+PASS B 2:2 mint split into change, seed and swap input
+PASS pool 2:3 seeded with 20000000 A and 40000000 B
+PASS minOut above quote returned all 1000000 A
+PASS A-to-B 1000000 in, 1899318 out credited to vout 0
+PASS B-to-A 2000000 in, 1044377 out credited to vout 0
+PASS 11 blocks. Final pool custody 19955623 A, 40100682 B.
+</pre></details>
+<p>WASM SHA-256<br><code>82f9e67e6dcf962109bbeedc10aed884554c07012dbe2b2c50947c930f7d8511</code></p>
+<details><summary>Rattle source</summary><pre>#![total]
+
+// Units are indivisible. Reverse trades exchange the roles of x and y.
+// Keep the full input in the pool. Apply 997/1000 only to the price.
+pub fn quote(x: u64, y: u64, dx: u64) -&gt; u64
+    requires { 0 &lt; x }
+    requires { 0 &lt; y }
+    requires { 0 &lt; dx }
+    requires { x + dx ≤ 100000000 }
+    requires { y ≤ 100000000 }
+    ensures { result ≡ (dx * 997 * y) / (x * 1000 + dx * 997) }
+    ensures { result &lt; y }
+    ensures { result * (x * 1000 + dx * 997) ≤ dx * 997 * y }
+    ensures { dx * 997 * y &lt; (result + 1) * (x * 1000 + dx * 997) }
+    ensures { 1000 * x * y ≤ (x * 1000 + dx * 997) * (y - result) }
+    ensures { x * y ≤ (x + dx) * (y - result) }
+{
+    let effective = dx * 997;
+    let denominator = x * 1000 + effective;
+    let numerator = effective * y;
+    let q = numerator / denominator;
+    prove! { q &lt; y };
+    prove! { q * denominator ≤ numerator };
+    prove! { numerator &lt; (q + 1) * denominator };
+    prove! { 997 * (x + dx) * q ≤ q * denominator };
+    prove! { q * (x + dx) ≤ dx * y };
+    q
+}
+
+// The adapter rejects zero without making a transfer or writing storage.
+pub fn swap(x: u64, y: u64, dx: u64, minimum: u64) -&gt; u64
+    requires { 0 &lt; x }
+    requires { 0 &lt; y }
+    requires { 0 &lt; dx }
+    requires { x + dx ≤ 100000000 }
+    requires { y ≤ 100000000 }
+    requires { 0 &lt; minimum }
+    ensures { result &lt; y }
+    ensures { result ≡ 0 → (dx * 997 * y) / (x * 1000 + dx * 997) &lt; minimum }
+    ensures { 0 &lt; result → minimum ≤ result }
+    ensures { 0 &lt; result → result ≡ (dx * 997 * y) / (x * 1000 + dx * 997) }
+    ensures { 0 &lt; result → x * y ≤ (x + dx) * (y - result) }
+{
+    let q = quote(x, y, dx);
+    if q &lt; minimum { 0 } else { q }
+}
+
+fn main() {
+    let _ = swap(1000000, 2000000, 10000, 1);
+}
+</pre></details>
+<details><summary>Third-party notices</summary><pre>rattleup: an unofficial binary distribution of Rattle
+This distribution is not affiliated with or endorsed by Anthropic.
+
+It contains the following work, built from unmodified source at the commit
+named in UPSTREAM_COMMIT of https://github.com/anthropics/rattle:
+
+  bin/rattle        the Rattle compiler, which statically links AnTT, musl and
+                    the Rust standard library
+  toolchain/        the standard library&#x27;s compiled crates, contracts and
+                    theorems, the logic&#x27;s AnTT sources and their checked cache
+  checked.tar.gz    the same proof results in upstream&#x27;s own release format
+  examples/         programs copied from upstream&#x27;s tests, with their headers
+
+Upstream&#x27;s NOTICE reads:
+
+----------------------------------------------------------------------
+Rattle
+Copyright 2026 Anthropic PBC
+
+This product includes software developed at Anthropic PBC.
+
+Third-party notices are in rattle/NOTICE, antt/NOTICE.md, antt/mathlib/NOTICE.md,
+x86-model/x86/NOTICE (Intel XED, Lean 4, Cephes), x86-model/x86-user/NOTICE (Linux) and
+x86-model/x86-run/NOTICE (SplitMix64), and in the files that those name. Code that is ported from
+other projects lies in the folders named third_party, with its licenses.
+----------------------------------------------------------------------
+
+The files that this text names are in notices/, which upstream&#x27;s
+rattle/bootstrap/notices.sh wrote: notices/README.md lists every part of the
+compiler with its license, notices/rattle/NOTICE and notices/antt/NOTICE.md
+credit the work that Rattle and AnTT adapt, and notices/x86-model/ holds the
+notices of the x86 model, from which the logic&#x27;s table of system calls comes.
+
+Rattle is licensed under the Apache License 2.0, in LICENSE.
+
+The scripts bin/rattle-run and bin/rattle-bazel-setup are part of rattleup,
+Copyright 2026 the rattleup authors, also under the Apache License 2.0.
+
+rattle-wasm
+Copyright 2026 the rattle-wasm authors
+
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It is an independent backend for Rattle (https://github.com/anthropics/rattle), which is
+Copyright 2026 Anthropic PBC and licensed under the Apache License, Version 2.0. It is not
+affiliated with or endorsed by Anthropic.
+
+Adapted from Rattle
+
+  shim/base, shim/limits, shim/mir, shim/layout
+    These crates restate the public API of Rattle&#x27;s compiler/base, compiler/limits, compiler/mir
+    and compiler/backend/abi/layout crates in Rust so that the generator can be tested with cargo.
+    The type, variant, field and function names and the item-id hash follow upstream; the bodies
+    are new and simpler. Each file says that it was modified.
+
+Followed, without copied text
+
+  src/
+    The generator reads Rattle&#x27;s MIR and uses the layouts that Rattle&#x27;s layout crate computes. Its
+    statement-by-statement shape follows the description of upstream&#x27;s baseline generator
+    (compiler/backend/codegen/baseline), and the meaning of each MIR construct was read from
+    upstream&#x27;s interpreter (compiler/interpreter). docs/DESIGN.md lists what was followed.
+
+In a release archive
+
+  bin/rattle-wasm
+    src/ compiled by the Rattle compiler and linked with objects of Rattle&#x27;s library and of its
+    compiler crates base, limits, encoding, mir, layout and file_header.
+  lib/*.rtm
+    The MIR that the Rattle compiler writes for Rattle&#x27;s library.
+  notices/rattle
+    Rattle&#x27;s license and notices for that compiler and library, copied unchanged from the release
+    of the compiler that BUILD-INFO names.
+
+                              Apache License
+                        Version 2.0, January 2004
+                     http://www.apache.org/licenses/
+
+TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+1. Definitions.
+
+   &quot;License&quot; shall mean the terms and conditions for use, reproduction,
+   and distribution as defined by Sections 1 through 9 of this document.
+
+   &quot;Licensor&quot; shall mean the copyright owner or entity authorized by
+   the copyright owner that is granting the License.
+
+   &quot;Legal Entity&quot; shall mean the union of the acting entity and all
+   other entities that control, are controlled by, or are under common
+   control with that entity. For the purposes of this definition,
+   &quot;control&quot; means (i) the power, direct or indirect, to cause the
+   direction or management of such entity, whether by contract or
+   otherwise, or (ii) ownership of fifty percent (50%) or more of the
+   outstanding shares, or (iii) beneficial ownership of such entity.
+
+   &quot;You&quot; (or &quot;Your&quot;) shall mean an individual or Legal Entity
+   exercising permissions granted by this License.
+
+   &quot;Source&quot; form shall mean the preferred form for making modifications,
+   including but not limited to software source code, documentation
+   source, and configuration files.
+
+   &quot;Object&quot; form shall mean any form resulting from mechanical
+   transformation or translation of a Source form, including but
+   not limited to compiled object code, generated documentation,
+   and conversions to other media types.
+
+   &quot;Work&quot; shall mean the work of authorship, whether in Source or
+   Object form, made available under the License, as indicated by a
+   copyright notice that is included in or attached to the work
+   (an example is provided in the Appendix below).
+
+   &quot;Derivative Works&quot; shall mean any work, whether in Source or Object
+   form, that is based on (or derived from) the Work and for which the
+   editorial revisions, annotations, elaborations, or other modifications
+   represent, as a whole, an original work of authorship. For the purposes
+   of this License, Derivative Works shall not include works that remain
+   separable from, or merely link (or bind by name) to the interfaces of,
+   the Work and Derivative Works thereof.
+
+   &quot;Contribution&quot; shall mean any work of authorship, including
+   the original version of the Work and any modifications or additions
+   to that Work or Derivative Works thereof, that is intentionally
+   submitted to Licensor for inclusion in the Work by the copyright owner
+   or by an individual or Legal Entity authorized to submit on behalf of
+   the copyright owner. For the purposes of this definition, &quot;submitted&quot;
+   means any form of electronic, verbal, or written communication sent
+   to the Licensor or its representatives, including but not limited to
+   communication on electronic mailing lists, source code control systems,
+   and issue tracking systems that are managed by, or on behalf of, the
+   Licensor for the purpose of discussing and improving the Work, but
+   excluding communication that is conspicuously marked or otherwise
+   designated in writing by the copyright owner as &quot;Not a Contribution.&quot;
+
+   &quot;Contributor&quot; shall mean Licensor and any individual or Legal Entity
+   on behalf of whom a Contribution has been received by Licensor and
+   subsequently incorporated within the Work.
+
+2. Grant of Copyright License. Subject to the terms and conditions of
+   this License, each Contributor hereby grants to You a perpetual,
+   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+   copyright license to reproduce, prepare Derivative Works of,
+   publicly display, publicly perform, sublicense, and distribute the
+   Work and such Derivative Works in Source or Object form.
+
+3. Grant of Patent License. Subject to the terms and conditions of
+   this License, each Contributor hereby grants to You a perpetual,
+   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+   (except as stated in this section) patent license to make, have made,
+   use, offer to sell, sell, import, and otherwise transfer the Work,
+   where such license applies only to those patent claims licensable
+   by such Contributor that are necessarily infringed by their
+   Contribution(s) alone or by combination of their Contribution(s)
+   with the Work to which such Contribution(s) was submitted. If You
+   institute patent litigation against any entity (including a
+   cross-claim or counterclaim in a lawsuit) alleging that the Work
+   or a Contribution incorporated within the Work constitutes direct
+   or contributory patent infringement, then any patent licenses
+   granted to You under this License for that Work shall terminate
+   as of the date such litigation is filed.
+
+4. Redistribution. You may reproduce and distribute copies of the
+   Work or Derivative Works thereof in any medium, with or without
+   modifications, and in Source or Object form, provided that You
+   meet the following conditions:
+
+   (a) You must give any other recipients of the Work or
+       Derivative Works a copy of this License; and
+
+   (b) You must cause any modified files to carry prominent notices
+       stating that You changed the files; and
+
+   (c) You must retain, in the Source form of any Derivative Works
+       that You distribute, all copyright, patent, trademark, and
+       attribution notices from the Source form of the Work,
+       excluding those notices that do not pertain to any part of
+       the Derivative Works; and
+
+   (d) If the Work includes a &quot;NOTICE&quot; text file as part of its
+       distribution, then any Derivative Works that You distribute must
+       include a readable copy of the attribution notices contained
+       within such NOTICE file, excluding those notices that do not
+       pertain to any part of the Derivative Works, in at least one
+       of the following places: within a NOTICE text file distributed
+       as part of the Derivative Works; within the Source form or
+       documentation, if provided along with the Derivative Works; or,
+       within a display generated by the Derivative Works, if and
+       wherever such third-party notices normally appear. The contents
+       of the NOTICE file are for informational purposes only and
+       do not modify the License. You may add Your own attribution
+       notices within Derivative Works that You distribute, alongside
+       or as an addendum to the NOTICE text from the Work, provided
+       that such additional attribution notices cannot be construed
+       as modifying the License.
+
+   You may add Your own copyright statement to Your modifications and
+   may provide additional or different license terms and conditions
+   for use, reproduction, or distribution of Your modifications, or
+   for any such Derivative Works as a whole, provided Your use,
+   reproduction, and distribution of the Work otherwise complies with
+   the conditions stated in this License.
+
+5. Submission of Contributions. Unless You explicitly state otherwise,
+   any Contribution intentionally submitted for inclusion in the Work
+   by You to the Licensor shall be under the terms and conditions of
+   this License, without any additional terms or conditions.
+   Notwithstanding the above, nothing herein shall supersede or modify
+   the terms of any separate license agreement you may have executed
+   with Licensor regarding such Contributions.
+
+6. Trademarks. This License does not grant permission to use the trade
+   names, trademarks, service marks, or product names of the Licensor,
+   except as required for reasonable and customary use in describing the
+   origin of the Work and reproducing the content of the NOTICE file.
+
+7. Disclaimer of Warranty. Unless required by applicable law or
+   agreed to in writing, Licensor provides the Work (and each
+   Contributor provides its Contributions) on an &quot;AS IS&quot; BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+   implied, including, without limitation, any warranties or conditions
+   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+   PARTICULAR PURPOSE. You are solely responsible for determining the
+   appropriateness of using or redistributing the Work and assume any
+   risks associated with Your exercise of permissions under this License.
+
+8. Limitation of Liability. In no event and under no legal theory,
+   whether in tort (including negligence), contract, or otherwise,
+   unless required by applicable law (such as deliberate and grossly
+   negligent acts) or agreed to in writing, shall any Contributor be
+   liable to You for damages, including any direct, indirect, special,
+   incidental, or consequential damages of any character arising as a
+   result of this License or out of the use or inability to use the
+   Work (including but not limited to damages for loss of goodwill,
+   work stoppage, computer failure or malfunction, or any and all
+   other commercial damages or losses), even if such Contributor
+   has been advised of the possibility of such damages.
+
+9. Accepting Warranty or Additional Liability. While redistributing
+   the Work or Derivative Works thereof, You may choose to offer,
+   and charge a fee for, acceptance of support, warranty, indemnity,
+   or other liability obligations and/or rights consistent with this
+   License. However, in accepting such obligations, You may act only
+   on Your own behalf and on Your sole responsibility, not on behalf
+   of any other Contributor, and only if You agree to indemnify,
+   defend, and hold each Contributor harmless for any liability
+   incurred by, or claims asserted against, such Contributor by reason
+   of your accepting any such warranty or additional liability.
+
+END OF TERMS AND CONDITIONS
+
+APPENDIX: How to apply the Apache License to your work.
+
+   To apply the Apache License to your work, attach the following
+   boilerplate notice, with the fields enclosed by brackets &quot;[]&quot;
+   replaced with your own identifying information. (Don&#x27;t include
+   the brackets!)  The text should be enclosed in the appropriate
+   comment syntax for the file format. We also recommend that a
+   file or class name and description of purpose be included on the
+   same &quot;printed page&quot; as the copyright notice for easier
+   identification within third-party archives.
+
+Copyright [yyyy] [name of copyright owner]
+
+Licensed under the Apache License, Version 2.0 (the &quot;License&quot;);
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an &quot;AS IS&quot; BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+</pre></details>
+</details>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString('en-US');
+const assert=(ok,message='Unexpected contract response.')=>{if(!ok)throw Error(message)};
+const equal=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
+const concat=(...items)=>{
+  const raw=items.map(i=>{
+    if(i instanceof Uint8Array)return i;
+    const v=new Uint8Array(16);
+    new DataView(v.buffer).setBigUint64(0,BigInt(i),true);
+    return v;
+  });
+  const out=new Uint8Array(raw.reduce((n,v)=>n+v.length,0));
+  let offset=0;
+  for(const v of raw){out.set(v,offset);offset+=v.length}
+  return out;
+};
+function number(bytes,p){
+  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+  return v.getBigUint64(p,true)+(v.getBigUint64(p+8,true)<<64n);
+}
+const zero=new Uint8Array(20), key=new TextEncoder().encode('/pool');
+const prefix=Uint8Array.of(1,0,0,0,5,0,0,0,...key,96,0,0,0);
+const A=concat(2,1), B=concat(2,2), id=concat(2,3);
+let vm,context,storage,aborted,direction=0,quoted=null,live=false;
+function buffer(p){
+  const mem=vm.exports.memory.buffer;
+  return new Uint8Array(mem,p,new DataView(mem).getUint32(p-4,true));
+}
+const env={
+  __request_context:()=>context.length,
+  __load_context(p){assert(buffer(p).length===context.length);buffer(p).set(context);return p},
+  __request_storage(p){assert(equal(buffer(p),key));return storage.length},
+  __load_storage(p,q){assert(equal(buffer(p),key)&&buffer(q).length===storage.length);buffer(q).set(storage);return q},
+  abort(){aborted=true}
+};
+function call(assets,...args){
+  context=concat(id,2,12,0,assets.length,...assets,...args);
+  aborted=false;
+  const bytes=buffer(vm.exports.__execute()).slice();
+  if(aborted){
+    assert(equal(bytes.slice(0,24),concat(zero,Uint8Array.of(8,195,121,160))));
+    return {error:new TextDecoder().decode(bytes.slice(24))};
+  }
+  return {bytes};
+}
+function state(){
+  const {bytes}=call([],2);
+  assert(bytes&&equal(bytes,concat(zero,storage)));
+  return [number(bytes,52),number(bytes,100)];
+}
+function seed(){
+  storage=new Uint8Array();
+  const a=concat(A,20000000),b=concat(B,40000000);
+  const {bytes}=call([a,b],0);
+  assert(bytes&&equal(bytes,concat(0,prefix,a,b)));
+  storage=bytes.slice(-96);
+  return state();
+}
+function quote(dir,dx){
+  const {bytes,error}=call([],3,dir,dx);
+  if(error==='invalid amount')return null;
+  assert(bytes&&bytes.length===36&&equal(bytes.slice(0,20),zero));
+  return number(bytes,20);
+}
+function swap(dir,dx,min){
+  const prev=state(),out=quote(dir,dx);
+  assert(out!==null);
+  const {bytes,error}=call([concat(dir?B:A,dx)],1,min);
+  if(error){
+    const next=state();
+    assert(error==='slippage'&&out<min&&prev.every((x,i)=>x===next[i]));
+    return {prev,next,error,out};
+  }
+  const [x,y]=prev, nx=x+(dir?-out:dx),ny=y+(dir?dx:-out);
+  assert(out>=min&&nx*ny>=x*y&&equal(bytes,concat(1,dir?A:B,out,prefix,A,nx,B,ny)));
+  storage=bytes.slice(-96);
+  return {prev,next:state(),out};
+}
+function report(prev,next,title,desc,style){
+  const [a,b]=prev,[c,d]=next;
+  for(const [k,v] of Object.entries({a0:a,b0:b,a1:c,b1:d,before:a*b,after:c*d})) el(k).textContent=fmt(v);
+  el('status').dataset.state=style;
+  el('status').textContent=title;
+  el('receipt').textContent=desc;
+}
+function amount(id){
+  const s=el(id).value.trim();
+  return /^[0-9]{1,12}$/.test(s)&&BigInt(s)>0n&&BigInt(s)<=100000000n?BigInt(s):null;
+}
+const from=()=>direction?'B':'A',to=()=>direction?'A':'B';
+function refresh(){
+  if(!live)return;
+  const dx=amount('amount'),min=amount('min');
+  quoted=dx===null?null:quote(direction,dx);
+  const ok=quoted!==null&&min!==null;
+  el('run').disabled=!ok;
+  el('tight').disabled=quoted===null;
+  el('quote').textContent=quoted===null?'—':fmt(quoted)+' '+to();
+  el('help').dataset.bad=String(!ok||quoted<min);
+  el('help').textContent=dx===null||min===null?'Enter whole units from 1 to 100,000,000.':
+    quoted===null?'The input reserve would exceed 100,000,000.':
+    quoted<min?'Minimum exceeds the next quote. Simulate to see the rejection.':'Set the minimum above the quote to test rejection.';
+  return ok;
+}
+function select(dir){
+  direction=dir;
+  el('from').textContent=from();el('to').textContent=to();
+  el('ab').setAttribute('aria-pressed',String(!dir));el('ba').setAttribute('aria-pressed',String(!!dir));
+  el('min').value='1';
+  refresh();
+}
+function reset(){
+  const x=seed();
+  el('amount').value='1000000';
+  select(0);
+  report(x,x,'Pool ready','Swap in either direction. The contract returns a fresh quote as you change the input.','ready');
+}
+function submit(e){
+  e.preventDefault();
+  if(!refresh())return;
+  const dx=amount('amount'),min=amount('min');
+  const {prev,next,error,out}=swap(direction,dx,min);
+  const increase=next[0]*next[1]-prev[0]*prev[1];
+  report(prev,next,error?'Swap rejected':'Swap accepted',error?
+    'The quote of '+fmt(out)+' '+to()+' fell below the minimum of '+fmt(min)+' '+to()+'. Reserves stayed unchanged.':
+    fmt(dx)+' '+from()+' → '+fmt(out)+' '+to()+'. The reserve product increased by '+fmt(increase)+'.',error?'no':'ok');
+  refresh();
+}
+function fail(e){
+  live=false;
+  el('help').textContent='Test stopped. '+e.message;
+  el('help').dataset.bad='true';
+  el('status').textContent='Test unavailable';
+  el('receipt').textContent='Open the file in a current browser that supports WebAssembly and Web Crypto.';
+  for(const id of ['run','reset','tight','ab','ba'])el(id).disabled=true;
+}
+function bind(id,event,fn){el(id).addEventListener(event,e=>{try{fn(e)}catch(err){fail(err)}})}
+async function start(){
+  const bytes=Uint8Array.from(atob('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'),c=>c.charCodeAt(0));
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  assert([...hash].map(v=>v.toString(16).padStart(2,'0')).join('')==='82f9e67e6dcf962109bbeedc10aed884554c07012dbe2b2c50947c930f7d8511','WASM checksum mismatch.');
+  vm=(await WebAssembly.instantiate(bytes,{env})).instance;
+  bind('ab','click',()=>select(0));bind('ba','click',()=>select(1));
+  bind('amount','input',refresh);bind('min','input',refresh);
+  bind('tight','click',()=>{el('min').value=String(quoted+1n);refresh()});
+  bind('trade','submit',submit);bind('reset','click',reset);
+  live=true;reset();el('reset').disabled=false;
+}
+start().catch(fail);
+</script>
+</body>
+</html>

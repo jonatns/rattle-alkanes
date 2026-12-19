@@ -1,0 +1,43 @@
+
+> rattle-alkanes-amm@0.1.0 math
+> sh math/check.sh && python3 math/wasm.py
+
+Z3 version 4.13.4 - 64 bit
+1. Positive denominator and numerator strictly below denominator times y
+unsat
+2. Floor division, remainder range and dust threshold
+unsat
+3. The output reserve stays positive and cannot increase
+unsat
+4. Fee-adjusted product inequality with exact rounding slack
+unsat
+5. q is exactly the largest integer payout satisfying the fee inequality
+unsat
+6. The actual reserve product strictly increases when the pool keeps the fee
+unsat
+7. All quote intermediates and reserve updates fit unsigned 64-bit values
+unsat
+8. Reserve products and scaled terms for checking the inequalities fit u64
+unsat
+9. Rounding up can reduce the reserve product (expect sat)
+sat
+((x 1000)
+ (y 1000)
+ (dx 10)
+ (q 9)
+ (rounded-up 10)
+ (k-before 1000000)
+ (k-after 1000910)
+ (bad-product 999900))
+PASS  Eight universal claims checked. Rounding-up counterexample confirmed.
+Contract SHA-256 82f9e67e6dcf962109bbeedc10aed884554c07012dbe2b2c50947c930f7d8511
+Optimized WASM function 5 evaluates (div (* y (* dx 997)) (+ (* x 1000) (* dx 997)))
+PASS  Checked all intermediate u64 ranges, nonzero division and exact quote equivalence.
+Z3 counterexample query: unsat
+PASS  Changing the compiled factor from 997 to 998 violates the specification.
+sat
+((x 1000000)
+ (y 2000000)
+ (dx 10000)
+ (actual 19762)
+ (expected 19743))

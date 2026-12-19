@@ -1,0 +1,28 @@
+Z3 version 4.13.4 - 64 bit
+1. Positive denominator and numerator strictly below denominator times y
+unsat
+2. Floor division, remainder range and dust threshold
+unsat
+3. The output reserve stays positive and cannot increase
+unsat
+4. Fee-adjusted product inequality with exact rounding slack
+unsat
+5. q is exactly the largest integer payout satisfying the fee inequality
+unsat
+6. The actual reserve product strictly increases when the pool keeps the fee
+unsat
+7. All quote intermediates and reserve updates fit unsigned 64-bit values
+unsat
+8. Reserve products and scaled terms for checking the inequalities fit u64
+unsat
+9. Rounding up can reduce the reserve product (expect sat)
+sat
+((x 1000)
+ (y 1000)
+ (dx 10)
+ (q 9)
+ (rounded-up 10)
+ (k-before 1000000)
+ (k-after 1000910)
+ (bad-product 999900))
+PASS  Eight universal claims checked. Rounding-up counterexample confirmed.

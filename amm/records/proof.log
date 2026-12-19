@@ -1,0 +1,7 @@
+Rattle source and proof prelude
+07c8decaf8ff94918ce9866b63678b4f82424334054916877aa6c3d7d2b53e84  contract/src/main.rt
+24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f  contract/proofs/Lib.antt
+Running rattle-run --proved --name amm contract
+PASS  Rattle checked the quote and swap clauses and ran the native example.
+PASS  Rattle rejected amm_round_up for a failed proof obligation in quote.
+PASS  Rattle rejected amm_ignore_minimum for a failed proof obligation in swap.

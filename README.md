@@ -1,5 +1,11 @@
 # rattle-alkanes
 
+## Constant-product AMM
+
+The [AMM example](amm/README.md) uses Rattle to check the 0.3% fee calculation, integer rounding, reserve product and minimum output. It includes an [offline swap demo](amm/demo/amm-demo.html), [proof note](amm/math/AMM-proof.pdf) and [Bitcoin regtest replay](amm/tests/replay.cjs). Use test assets only. Seed liquidity is permanently locked.
+
+## Rattle 21 token
+
 Build and test an Alkanes token on Bitcoin using a supply rule proved in [Rattle](contract/src/main.rt). The first example, **Rattle 21 (RT21)**, includes the [compiled WASM](dist/rt21.wasm), an [Alkanes adapter](contract/adapter.wat), an offline Bitcoin transaction builder, and a reproducible regtest deployment.
 
 **Experimental and unaudited.** The proof covers the supply rule. The WASM toolchain and adapter are tested separately. No public token has been issued by this experiment.

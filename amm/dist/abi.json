@@ -1,0 +1,43 @@
+{
+  "contract": "ConstantProduct",
+  "methods": [
+    {
+      "name": "initialize",
+      "opcode": 0,
+      "params": [],
+      "returns": "void"
+    },
+    {
+      "name": "swap",
+      "opcode": 1,
+      "params": [
+        {
+          "type": "u128",
+          "name": "minimum_output"
+        }
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "state",
+      "opcode": 2,
+      "params": [],
+      "returns": "Vec<u8>"
+    },
+    {
+      "name": "quote",
+      "opcode": 3,
+      "params": [
+        {
+          "type": "u128",
+          "name": "direction"
+        },
+        {
+          "type": "u128",
+          "name": "amount_in"
+        }
+      ],
+      "returns": "u128"
+    }
+  ]
+}

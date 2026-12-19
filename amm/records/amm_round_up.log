@@ -1,0 +1,33 @@
+error: `quote` has goals that its tactic doesn't prove
+ --> amm_round_up/src/main.rt:5:1
+  |
+5 | pub fn quote(x: u64, y: u64, dx: u64) -> u64
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; dx : ℕ; }
+      requires : ⟦0 < x; 0 < y; 0 < dx; x + dx ≤ 100000000; y ≤ 100000000⟧ where x = args.x, y = args.y, dx = args.dx
+      ranges : { x : args.x < (2 ^ 64); y : args.y < (2 ^ 64); dx : args.dx < (2 ^ 64); }
+      effective : { result : ℕ; is : effective.result ≡ args.dx * 997; range : effective.result < (2 ^ 64); }
+      denominator : { result : ℕ; is : denominator.result ≡ (args.x * 1000) + effective.result; range : denominator.result < (2 ^ 64); }
+      numerator : { result : ℕ; is : numerator.result ≡ effective.result * args.y; range : numerator.result < (2 ^ 64); }
+      q : { result : ℕ; is : q.result ≡ ((numerator.result + denominator.result) - 1) / denominator.result; range : q.result < (2 ^ 64); }
+    goal prove, line 22 : quote-claim-0 args args.x args.y args.dx effective.result denominator.result numerator.result q.result
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.amm_round_up.crate.given.quote-claim-0 {𝓁} known.args known.args.x known.args.y known.args.dx known.effective.result known.denominator.result known.numerator.result known.q.result`
+      -- at `known.args.y` = `1`, `known.q.result` = `1`, `known.numerator.result` = `997`, `known.denominator.result` = `1997`, `Prim.Native.Nat.◌-◌ (Prim.Native.Nat.◌+◌ known.numerator.result known.denominator.result) 1`
+      -- = `2993`, `Prim.Native.Nat.◌/◌ (Prim.Native.Nat.◌-◌ (Prim.Native.Nat.◌+◌ known.numerator.result known.denominator.result) 1) known.denominator.result` = `1`
+      -- `Prim.Native.Nat.◌%◌ (Prim.Native.Nat.◌-◌ (Prim.Native.Nat.◌+◌ known.numerator.result known.denominator.result) 1) known.denominator.result` = `996`
+      -- `Prim.Native.Nat.◌*◌ known.denominator.result (Prim.Native.Nat.◌/◌ (Prim.Native.Nat.◌-◌ (Prim.Native.Nat.◌+◌ known.numerator.result known.denominator.result) 1) known.denominator.result)`
+      -- = `1997`, `known.effective.result` = `997`, `Prim.Native.Nat.◌*◌ known.effective.result known.args.y` = `997`, `Prim.Native.Nat.◌*◌ known.args.y known.effective.result` = `997`, `known.args.x` = `1`, `known.args.dx` = `1`
+      prove : quote-claim-0 args args.x args.y args.dx effective.result denominator.result numerator.result q.result
+    goal prove-2, line 23 : quote-claim-1 args args.x args.y args.dx effective.result denominator.result numerator.result q.result
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.amm_round_up.crate.needs use quote-prove-goal
+      pub quote-prove {𝓁} : quote-prove-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      quote-prove known = grind_qf
+
+found 1 error

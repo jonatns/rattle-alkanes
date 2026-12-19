@@ -1,0 +1,13 @@
+wasm bytes: 1380
+functions: 14
+passes: 1
+witnesses: 0
+dispatch rows: 0
+imports:
+statements compiled to traps: 0
+82f9e67e6dcf962109bbeedc10aed884554c07012dbe2b2c50947c930f7d8511  amm.wasm
+e4c21efe13853a0fb1ba0cccaa5e614d39ffa986de6fbbf1b123d29b67b417c7  amm.wasm.gz
+5d8197b064934e242d612d8164e43f5090302fdd7099de4cbd7be650ec4661a8  abi.json
+1698 dist/amm.wasm
+1063 dist/amm.wasm.gz
+2761 total
