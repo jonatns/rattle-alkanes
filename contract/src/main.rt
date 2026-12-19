@@ -1,0 +1,20 @@
+#![total]
+
+// Units are 10^-8 RT21. A rejected mint leaves the supply unchanged.
+pub fn next_supply(supply: u64) -> u64
+    requires { supply ≤ 2100000000000000 }
+    ensures { result ≤ 2100000000000000 }
+    ensures { supply ≤ 2099900000000000 → result ≡ supply + 100000000000 }
+    ensures { 2099900000000000 < supply → result ≡ supply }
+{
+    if supply <= 2099900000000000 {
+        supply.wrapping_add(100000000000)
+    } else {
+        supply
+    }
+}
+
+fn main() {
+    let _ = next_supply(2099900000000000);
+    let _ = next_supply(2100000000000000);
+}

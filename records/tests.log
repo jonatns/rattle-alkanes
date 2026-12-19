@@ -1,0 +1,9 @@
+
+> rt21-alkane@0.1.0 test
+> node tests/token.cjs && node tests/plans.cjs
+
+PASS  21,000 sequential direct WASM mints of 1,000 tokens. Mint #21,001 and reinitialization rejected.
+PASS  Three mined regtest blocks replayed. CREATE stored the matching code, zero premine, mint credited output 0.
+PASS  CREATE trace resolved, WASM matches, supply and metadata confirmed.
+PASS  Indexer simulation of views, invalid requests, final mint, and rejection at cap.
+PASS  Offline PSBT checks for P2WPKH and P2TR. Invalid requests and changed transactions rejected.

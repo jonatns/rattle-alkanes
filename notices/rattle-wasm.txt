@@ -1,0 +1,35 @@
+rattle-wasm
+Copyright 2026 the rattle-wasm authors
+
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It is an independent backend for Rattle (https://github.com/anthropics/rattle), which is
+Copyright 2026 Anthropic PBC and licensed under the Apache License, Version 2.0. It is not
+affiliated with or endorsed by Anthropic.
+
+Adapted from Rattle
+
+  shim/base, shim/limits, shim/mir, shim/layout
+    These crates restate the public API of Rattle's compiler/base, compiler/limits, compiler/mir
+    and compiler/backend/abi/layout crates in Rust so that the generator can be tested with cargo.
+    The type, variant, field and function names and the item-id hash follow upstream; the bodies
+    are new and simpler. Each file says that it was modified.
+
+Followed, without copied text
+
+  src/
+    The generator reads Rattle's MIR and uses the layouts that Rattle's layout crate computes. Its
+    statement-by-statement shape follows the description of upstream's baseline generator
+    (compiler/backend/codegen/baseline), and the meaning of each MIR construct was read from
+    upstream's interpreter (compiler/interpreter). docs/DESIGN.md lists what was followed.
+
+In a release archive
+
+  bin/rattle-wasm
+    src/ compiled by the Rattle compiler and linked with objects of Rattle's library and of its
+    compiler crates base, limits, encoding, mir, layout and file_header.
+  lib/*.rtm
+    The MIR that the Rattle compiler writes for Rattle's library.
+  notices/rattle
+    Rattle's license and notices for that compiler and library, copied unchanged from the release
+    of the compiler that BUILD-INFO names.

@@ -1,0 +1,39 @@
+error: `next_supply` has goals that its tactic doesn't prove
+ --> negative/src/main.rt:4:1
+  |
+4 | pub fn next_supply(supply: u64) -> u64
+  | ^
+      this-call : ThisCall
+      args : { supply : ℕ; }
+      requires : ⟦supply ≤ 2100000000000000⟧ where supply = args.supply
+      ranges : { supply : args.supply < (2 ^ 64); }
+      if-supply-le2100000000000000 : { value : ℕ; branch :
+      | inl way
+        if-supply-le2100000000000000 : { is : args.supply ≤ 2100000000000000; }
+        wrapping_add : { result : ℕ; ensures : ⟦value : $at usize_bits λ bits. result ≡ (self + other) % 2 ^ bits; low_bits : result % 2 ^ $least ≡ (self + other) % 2 ^ $least; exact : self ≤ result → result ≡ self + other; at_most : result ≤ self + other⟧ where self = args.supply, other = 100000000000, result = wrapping_add.result; range : wrapping_add.result < (2 ^ 64); }
+        value-is : if-supply-le2100000000000000.value ≡ wrapping_add.result
+      | inr way
+        if-supply-le2100000000000000 : { is : 2100000000000000 < args.supply; }
+        value-is : if-supply-le2100000000000000.value ≡ args.supply
+      }
+      ranges-if-supply-le2100000000000000 : { value : if-supply-le2100000000000000.value < (2 ^ 64); }
+    goal returns, line 14 : ⟦result ≤ 2100000000000000⟧ where result = if-supply-le2100000000000000.value
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.negative.contracts.next_supply-ensures-value {𝓁} record {} known.this-call known.args.supply known.if-supply-le2100000000000000.value`
+      -- at `known.if-supply-le2100000000000000.value` = `2100000000000001`, `known.args.supply` = `2099900000000001`, `Prim.Native.Nat.◌%◌ (Prim.Native.Nat.◌+◌ known.args.supply 100000000000) 18446744073709551616`
+      -- = `2100000000000001`, `Prim.Native.Nat.◌/◌ (Prim.Native.Nat.◌+◌ known.args.supply 100000000000) 18446744073709551616` = `0`
+    goal returns-clause-unnamed-3, line 14 : ⟦2099900000000000 < supply → result ≡ supply⟧ where supply = args.supply, result = if-supply-le2100000000000000.value
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `std.Path.◌≡◌ known.if-supply-le2100000000000000.value known.args.supply`, at `known.args.supply` = `2099900000000001`
+      -- `known.if-supply-le2100000000000000.value` = `2100000000000001`, `Prim.Native.Nat.◌%◌ (Prim.Native.Nat.◌+◌ known.args.supply 100000000000) 18446744073709551616` = `2100000000000001`
+      -- `Prim.Native.Nat.◌/◌ (Prim.Native.Nat.◌+◌ known.args.supply 100000000000) 18446744073709551616` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.negative.crate.needs use next_supply-returns-goal
+      pub next_supply-returns {𝓁} : next_supply-returns-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      next_supply-returns known = grind_qf
+
+found 1 error

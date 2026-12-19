@@ -1,0 +1,14 @@
+node_modules/
+*.psbt
+*.hex
+plan.json
+local-plans/
+.env
+.env.*
+*.wallet
+*.dat
+.cookie
+*.key
+*.pem
+request.json
+funding.json

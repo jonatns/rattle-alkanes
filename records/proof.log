@@ -1,0 +1,12 @@
+Rattle proof and native run passed.
+Negative control rejected.
+wasm bytes: 1402
+functions: 14
+passes: 1
+witnesses: 0
+dispatch rows: 0
+imports:
+statements compiled to traps: 0
+ef1293dacdaa51b5b10bc71c44ffe50606f4e6880b2863e51245538cb7e3ebe3  rt21.wasm
+ede4f91869cd95a6056d0e185819549a0af4713c33bd856c4f6f559f260b5594  rt21.wasm.gz
+67ed3b11257b87c65485ed748fe231da0b207ac1746c845530e445c371aee11e  abi.json

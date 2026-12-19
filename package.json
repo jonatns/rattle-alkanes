@@ -1,0 +1,18 @@
+{
+  "name": "rt21-alkane",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "bash tools/build.sh",
+    "test": "node tests/token.cjs && node tests/plans.cjs",
+    "regtest": "node tests/regtest.cjs",
+    "prepare-tx": "node tools/prepare.cjs"
+  },
+  "dependencies": {
+    "bitcoinjs-lib": "7.0.1",
+    "tiny-secp256k1": "2.2.4",
+    "protobufjs": "7.5.8"
+  },
+  "devDependencies": { "wabt": "1.0.39", "binaryen": "125.0" }
+}
