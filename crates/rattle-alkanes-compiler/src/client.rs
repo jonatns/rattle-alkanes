@@ -22,13 +22,33 @@ pub fn generate_client_ts(contract: &Contract) -> String {
         contract.name
     );
     let _ = writeln!(out);
+    let _ = writeln!(out, "const U64_MAX = (1n << 64n) - 1n;");
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "export function toU64Word(value: bigint | number): bigint {{"
+    );
+    let _ = writeln!(out, "  if (typeof value === 'number') {{");
+    let _ = writeln!(
+        out,
+        "    if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('Expected non-negative safe integer or bigint');"
+    );
+    let _ = writeln!(out, "    return BigInt(value);");
+    let _ = writeln!(out, "  }}");
+    let _ = writeln!(
+        out,
+        "  if (value < 0n || value > U64_MAX) throw new RangeError('Value outside u64 range');"
+    );
+    let _ = writeln!(out, "  return value;");
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
     let _ = writeln!(
         out,
         "export function decodeU128LE(bytes: Uint8Array, offset = 0): bigint {{"
     );
     let _ = writeln!(
         out,
-        "  if (bytes.length < offset + 16) throw new Error('Expected 16-byte u128');"
+        "  if (!Number.isInteger(offset) || offset < 0 || bytes.length < offset + 16) throw new Error('Expected 16-byte u128 at valid offset');"
     );
     let _ = writeln!(
         out,
@@ -90,7 +110,7 @@ pub fn generate_client_ts(contract: &Contract) -> String {
         let args: Vec<String> = f
             .params
             .iter()
-            .map(|(n, _, _)| format!("BigInt({n})"))
+            .map(|(n, _, _)| format!("toU64Word({n})"))
             .collect();
         let list = if args.is_empty() {
             format!("[{op}n]")
@@ -111,7 +131,7 @@ pub fn generate_client_ts(contract: &Contract) -> String {
     for f in contract.functions.iter().filter(|f| f.opcode.is_some()) {
         match f.ret {
             Type::Void => {
-                let _ = writeln!(out, "  {}(_bytes: Uint8Array): void {{}}", f.name);
+                let _ = writeln!(out, "  {}(_bytes: Uint8Array): void {{}},", f.name);
             }
             Type::U64 => {
                 let _ = writeln!(

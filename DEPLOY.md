@@ -1,5 +1,17 @@
 # Deploy Rattle 21 (RT21)
 
+**Mainnet is on hold.** Follow the [mainnet readiness checklist](docs/MAINNET_READINESS.md) before spending BTC. A passing local scorecard still requires a compatible indexer replay, signet rehearsal, independent audit and a separately approved canary.
+
+| Step | Tool | What you get |
+| --- | --- | --- |
+| Audit custom `.rt` source | `ra audit PROJECT --json` | Checks deterministic compilation, WASM policy, Z3 and the embedded VM. Skip this step for prebuilt RT21. |
+| Check the release | [`node tools/mainnet-preflight.mjs`](tools/mainnet-preflight.mjs) | Read-only checks of all three shipped packages. Add `--target PATH.wasm` to include a separate build and `--json` to capture evidence. No wallet access. |
+| Estimate a custom deployment | `ra deploy-plan PROJECT --network signet --fee-rate 2 --json` | Example for rehearsal. Reports hashes, initialization requirements and an illustrative **reveal-only** fee. Preflight estimates commit plus reveal. Neither command produces a PSBT. |
+| [Prepare RT21 offline](#2-prepare-a-deployment-without-broadcasting) | `node tools/prepare.cjs` with funding JSON, or `node tools/core.cjs` with read-only wallet RPC | A single-use directory containing `plan.json`, `wallet.psbt` and the **already signed** `reveal.hex`. These builders load the repository's RT21 bytes and CREATE call. They do not consume `ra deploy-plan` output or `--target`. |
+| [Review](#3-protect-the-reveal-and-review-the-wallet-transaction), [sign](#4-sign-and-send-only-when-you-intend-to-spend) and [verify](#5-verify-the-deployment-and-mint) | `tools/check.cjs`, offline hardware wallet, Bitcoin Core and `tools/verify.cjs` | Back up the reveal, check the exact fees, sign the funding PSBT and test admission. Broadcast each transaction only after approval. Resolve the contract ID from the indexed CREATE. |
+
+For either AMM or another contract, use a separately reviewed transaction builder that handles its initialization arguments, assets and refund routing. Substituting a file in `dist/` can leave the wrong call or custody instructions in a valid Bitcoin transaction.
+
 The tested build is in dist/rt21.wasm. Its SHA-256 is
 **ef1293dacdaa51b5b10bc71c44ffe50606f4e6880b2863e51245538cb7e3ebe3**.
 The included builder embeds dist/rt21.wasm.gz once inside a Taproot BIN envelope. A tool that does its own compression should receive the raw .wasm instead.
@@ -60,11 +72,13 @@ For a separate offline signer, use a local JSON file instead of Core. Replace th
 - wallet.psbt is a base64 PSBT for the wallet-owned funding input.
 - reveal.hex is the signed child spending commit output 0. It contains the gzip payload and [1,0,0] CREATE call. It returns 1,000 sats to your address, alongside the runestone.
 
-Review the outpoint, amounts, address, hash and total fees independently. The checker reconstructs the Taproot commitment and verifies the reveal signature. Never sign if an output or fee is unexpected.
+Review the outpoint, amounts, address, hash and total fees independently. The checker reconstructs the Taproot commitment and verifies the reveal signature. Set an absolute cap in sats for both transactions together. Require `walletFeeSats + revealFeeSats = totalFeeSats` within that cap. Never sign if an output or fee is unexpected.
 
 ## 4. Sign and send only when you intend to spend
 
-Use your wallet to sign the exact wallet.psbt and export the finalized raw transaction to signed.hex inside the plan directory. For a local Bitcoin Core signing wallet on mainnet with jq, the following commands sign and test admission without broadcasting. Use the matching -chain flag throughout for any other chain.
+Use your wallet to sign the exact wallet.psbt and export the finalized raw transaction to signed.hex inside the plan directory. **For the mainnet canary, sign on the offline hardware wallet.** Confirm the input and outputs on the device. If it cannot verify the PSBT, stop. With the finalized `signed.hex`, skip the `walletprocesspsbt` and `finalizepsbt` lines below. Keep the package check and admission test.
+
+For a local Bitcoin Core signing wallet on mainnet with jq, the following commands sign and test admission without broadcasting. Use the matching -chain flag throughout for any other chain.
 
     umask 077
     BTC=(bitcoin-cli -chain=main -rpcwallet="$WALLET")

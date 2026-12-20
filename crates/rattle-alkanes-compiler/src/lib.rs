@@ -6,6 +6,7 @@
 //! Compiles cleanly to both native targets and `wasm32-unknown-unknown`.
 
 pub mod ast;
+pub mod audit;
 pub mod check;
 pub mod client;
 pub mod codegen;
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use ast::{Contract, Diagnostic, Span, StorageField, StorageType, Type};
+pub use audit::{AuditCheck, SecurityAudit, audit_wasm};
 pub use codegen::{AbiMethod, AbiParam, ContractAbi};
 pub use smt::ProofObligation;
 pub use templates::{Template, all_templates, find_template};
@@ -28,6 +30,7 @@ pub struct CompileOutput {
     pub contract_name: String,
     pub total: bool,
     pub wasm: Vec<u8>,
+    pub audit: SecurityAudit,
     pub sha256: String,
     pub abi: ContractAbi,
     pub abi_json: String,
@@ -42,7 +45,7 @@ pub fn compile(source: &str) -> Result<CompileOutput, Diagnostic> {
     let contract = parser::parse(source)?;
     let checked = check::check(contract)?;
     let (smt2, obligations) = smt::generate_smt(&checked);
-    let (wasm, abi, abi_json) = codegen::emit_wasm(&checked)?;
+    let (wasm, abi, abi_json, audit) = codegen::emit_audited_wasm(&checked)?;
     let client_ts = client::generate_client_ts(&checked.contract);
 
     let mut hasher = Sha256::new();
@@ -53,6 +56,7 @@ pub fn compile(source: &str) -> Result<CompileOutput, Diagnostic> {
         contract_name: checked.contract.name,
         total: checked.contract.total,
         wasm,
+        audit,
         sha256,
         abi,
         abi_json,

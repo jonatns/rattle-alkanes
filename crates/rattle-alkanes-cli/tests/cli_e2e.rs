@@ -1,4 +1,12 @@
-use std::io::Write;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::Output;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use flate2::read::GzDecoder;
+use rattle_alkanes_compiler::templates;
+use sha2::{Digest, Sha256};
 use std::process::{Command, Stdio};
 
 use serde_json::json;
@@ -87,6 +95,10 @@ alkane Quick {
         json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_templates", "arguments": {}}}),
         json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "prove_rattle", "arguments": {"source": quick_src}}}),
         json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "simulate_alkane", "arguments": {"source": quick_src, "calls": [{"inputs": ["0", "4"]}]}}}),
+        json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "audit_rattle", "arguments": {"source": quick_src}}}),
+        json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "simulate_alkane", "arguments": {"source": HEIGHT_SOURCE, "calls": [
+            {"inputs":["0"], "height":"0"}, {"inputs":["0"], "height":"10"}, {"inputs":["0"], "height":"18446744073709551615"}
+        ]}}}),
     ];
 
     let mut stdin = child.stdin.take().unwrap();
@@ -102,12 +114,14 @@ alkane Quick {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines.len(), 5);
+    assert_eq!(lines.len(), 7);
     assert_eq!(
         lines[0]["result"]["serverInfo"]["name"],
         "rattle-alkanes-cli"
     );
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 5);
+    let tools = lines[1]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 6);
+    assert!(tools.iter().any(|t| t["name"] == "audit_rattle"));
     assert_eq!(
         lines[2]["result"]["structuredContent"]["templates"]
             .as_array()
@@ -120,4 +134,224 @@ alkane Quick {
         lines[4]["result"]["structuredContent"]["results"][0]["return_data_hex"],
         "05000000000000000000000000000000"
     );
+    let audit = &lines[5]["result"]["structuredContent"];
+    assert_eq!(audit["ok"], true, "{audit}");
+    assert_eq!(audit["audit"]["passed"], true);
+    assert_eq!(audit["mainnet_ready"], false);
+    let results = &lines[6]["result"]["structuredContent"]["results"];
+    for (i, value) in [1u128, 2, u128::from(u64::MAX)].into_iter().enumerate() {
+        assert_eq!(
+            results[i]["return_data_hex"],
+            hex::encode(value.to_le_bytes())
+        );
+    }
+}
+
+const HEIGHT_SOURCE: &str = r#"alkane Height {
+    #[opcode(0)]
+    pub fn read() -> u64
+        ensures { result > 0 }
+        ensures { block_height() > 10 => result == block_height() }
+    {
+        let h = block_height();
+        if h == 0 { 1 } else if h <= 10 { 2 } else { h }
+    }
+}"#;
+
+fn project(source: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/main.rt"), source).unwrap();
+    dir
+}
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    Command::new(ra_bin())
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn parsed(output: &Output, success: bool) -> serde_json::Value {
+    assert_eq!(output.status.success(), success, "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {output:?}"))
+}
+
+#[test]
+fn audit_distinguishes_local_checks_from_external_gates() {
+    for source in [
+        templates::COUNTER_TEMPLATE,
+        templates::TOKEN_TEMPLATE,
+        templates::AMM_TEMPLATE,
+        HEIGHT_SOURCE,
+    ] {
+        let dir = project(source);
+        let output = run(dir.path(), &["audit", ".", "--json"]);
+        let report = parsed(&output, true);
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["deterministic"], true);
+        assert_eq!(report["audit"]["passed"], true);
+        assert!(report["audit"]["checks"].as_array().unwrap().len() >= 9);
+        let math = &report["proof"];
+        assert_eq!(math["ok"], true);
+        assert_eq!(math["total_claims"], math["unsat_claims"]);
+        assert!(math["total_claims"].as_u64().unwrap() > 0);
+        assert_eq!(report["vm_tests"]["ok"], true);
+        assert!(report["vm_tests"]["checks"].as_array().unwrap().len() >= 3);
+        assert_eq!(report["mainnet_ready"], false);
+        let gates = report["external_gates"].to_string();
+        for gate in ["third-party", "indexer", "regtest"] {
+            assert!(gates.contains(gate));
+        }
+        assert!(!dir.path().join("dist").exists());
+    }
+    let dir = project(HEIGHT_SOURCE);
+    assert!(run(dir.path(), &["fmt"]).status.success());
+    assert!(run(dir.path(), &["fmt", "--check"]).status.success());
+    assert!(
+        fs::read_to_string(dir.path().join("src/main.rt"))
+            .unwrap()
+            .contains("else if")
+    );
+    let output = run(dir.path(), &["audit"]);
+    assert!(output.status.success());
+    let human = String::from_utf8(output.stdout).unwrap();
+    for text in [
+        "WASM bytecode",
+        "Z3 math",
+        "Embedded VM",
+        "mainnet gates remain open",
+    ] {
+        assert!(human.contains(text), "{human}");
+    }
+}
+
+#[test]
+fn audit_fails_closed_on_counterexamples_missing_proofs_solver_or_vm_failure() {
+    let bad = project(&HEIGHT_SOURCE.replace("result > 0", "result == 0"));
+    let report = parsed(&run(bad.path(), &["audit", "--json"]), false);
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["proof"]["claims"][0]["status"], "sat");
+    assert_eq!(report["vm_tests"]["ok"], true);
+    let empty = project("alkane NoClaims { #[opcode(0)] pub fn run() {} }");
+    let report = parsed(&run(empty.path(), &["audit", "--json"]), false);
+    assert_eq!(report["proof"]["total_claims"], 0);
+    assert_eq!(report["proof"]["ok"], false);
+    let output = Command::new(ra_bin())
+        .env("PATH", "")
+        .args(["audit", "--json"])
+        .arg(bad.path())
+        .output()
+        .unwrap();
+    let report = parsed(&output, false);
+    assert!(report["proof_error"].as_str().unwrap().contains("Z3"));
+    assert_eq!(report["vm_tests"]["ok"], true);
+    let failed_vm = project(&templates::COUNTER_TEMPLATE.replace(
+        "delta > 0 && delta <= MAX_COUNT - current,",
+        "delta > 7 && delta <= MAX_COUNT - current,",
+    ));
+    let report = parsed(&run(failed_vm.path(), &["audit", "--json"]), false);
+    assert_eq!(report["proof"]["ok"], true);
+    assert_eq!(report["vm_tests"]["ok"], false);
+    let invalid = project("invalid");
+    let report = parsed(&run(invalid.path(), &["audit", "--json"]), false);
+    assert_eq!(report["ok"], false);
+    assert!(report["error"].is_string());
+}
+
+#[test]
+fn deploy_plan_is_offline_deterministic_and_matches_build_bytes() {
+    let dir = project(templates::AMM_TEMPLATE);
+    let args = [
+        "deploy-plan",
+        ".",
+        "--network",
+        "mainnet",
+        "--fee-rate",
+        "7",
+        "--json",
+    ];
+    let output = run(dir.path(), &args);
+    let plan = parsed(&output, true);
+    assert_eq!(output.stdout, run(dir.path(), &args).stdout);
+    assert!(!dir.path().join("dist").exists());
+    assert_eq!(plan["network"], "mainnet");
+    assert_eq!(plan["offline"], true);
+    assert_eq!(plan["broadcast"], false);
+    assert_eq!(plan["mainnet_ready"], false);
+    assert_eq!(plan["cellpack"], json!([1, 0, 0]));
+    assert_eq!(plan["initializer"]["incoming_assets"], 2);
+    assert!(!plan["external_gates"].as_array().unwrap().is_empty());
+    let wasm = BASE64
+        .decode(plan["wasm_base64"].as_str().unwrap())
+        .unwrap();
+    let gz = BASE64
+        .decode(plan["gzip_base64"].as_str().unwrap())
+        .unwrap();
+    let mut inflated = Vec::new();
+    GzDecoder::new(gz.as_slice())
+        .read_to_end(&mut inflated)
+        .unwrap();
+    assert_eq!(inflated, wasm);
+    assert_eq!(plan["wasm_bytes"], wasm.len());
+    assert_eq!(plan["gzip_bytes"], gz.len());
+    assert_eq!(plan["sha256"], hex::encode(Sha256::digest(&wasm)));
+    assert_eq!(plan["gzip_sha256"], hex::encode(Sha256::digest(&gz)));
+    let witness = gz.len().div_ceil(4);
+    assert_eq!(plan["witness_vbytes"], witness);
+    assert_eq!(plan["estimated_vbytes"], 150 + witness);
+    assert_eq!(plan["estimated_fee_sats"], 7 * (150 + witness));
+    let rates = plan["fee_estimates"].as_array().unwrap();
+    assert_eq!(rates.len(), 6);
+    for (row, rate) in rates.iter().zip([1, 2, 5, 10, 25, 50]) {
+        assert_eq!(row["fee_rate"], rate);
+        assert_eq!(row["fee_sats"], rate * (150 + witness));
+    }
+    assert!(run(dir.path(), &["build"]).status.success());
+    assert_eq!(
+        wasm,
+        fs::read(dir.path().join("dist/constant_product_amm.wasm")).unwrap()
+    );
+    assert_eq!(
+        gz,
+        fs::read(dir.path().join("dist/constant_product_amm.wasm.gz")).unwrap()
+    );
+}
+
+#[test]
+fn deploy_plan_rejects_invalid_networks_rates_and_fee_overflow() {
+    let dir = project(HEIGHT_SOURCE);
+    for (network, rate) in [
+        ("testnet", "1"),
+        ("regtest", "0"),
+        ("signet", "18446744073709551615"),
+    ] {
+        assert!(
+            !run(
+                dir.path(),
+                &[
+                    "deploy-plan",
+                    "--network",
+                    network,
+                    "--fee-rate",
+                    rate,
+                    "--json"
+                ]
+            )
+            .status
+            .success()
+        );
+    }
+    for network in ["regtest", "signet", "mainnet"] {
+        let output = run(
+            dir.path(),
+            &["deploy-plan", "--network", network, "--fee-rate", "2"],
+        );
+        assert!(output.status.success());
+        let human = String::from_utf8(output.stdout).unwrap();
+        for text in [network, "[1,0,0]", "Offline", "mainnet gates remain open"] {
+            assert!(human.contains(text), "{human}");
+        }
+    }
 }

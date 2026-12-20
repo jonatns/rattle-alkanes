@@ -168,7 +168,13 @@ fn fmt_expr(expr: &Expr) -> String {
             s.push_str(&t);
             if let Some(eb) = else_branch {
                 s.push_str(" else ");
-                s.push_str(&fmt_inline_block(eb));
+                if eb.stmts.is_empty()
+                    && let Some(nested @ Expr::If { .. }) = eb.tail.as_deref()
+                {
+                    s.push_str(&fmt_expr(nested));
+                } else {
+                    s.push_str(&fmt_inline_block(eb));
+                }
             }
             s
         }
@@ -176,6 +182,7 @@ fn fmt_expr(expr: &Expr) -> String {
             let rendered: Vec<String> = args.iter().map(fmt_expr).collect();
             format!("{name}({})", rendered.join(", "))
         }
+        Expr::BlockHeight(_) => "block_height()".into(),
         Expr::StorageGet { field, .. } => format!("storage::get({field})"),
         Expr::StorageIsEmpty { field, .. } => format!("storage::is_empty({field})"),
         Expr::PoolSeed {
@@ -243,7 +250,7 @@ fn fmt_child(expr: &Expr, parent: BinOp, is_rhs: bool) -> String {
     if let Expr::Binary { op, .. } = expr {
         let p = prec(parent);
         let c = prec(*op);
-        if c < p || (is_rhs && c == p && matches!(parent, BinOp::Sub | BinOp::Div | BinOp::Rem)) {
+        if c < p || (is_rhs && c == p) {
             return format!("({})", fmt_expr(expr));
         }
     }

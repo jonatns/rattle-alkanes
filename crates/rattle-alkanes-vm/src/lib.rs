@@ -8,7 +8,13 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use wasmi::{Caller, Engine, Extern, Linker, Module, Store};
+use wasmi::{
+    Caller, Config, Engine, Extern, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
+};
+
+const DEFAULT_FUEL_BUDGET: u64 = 50_000_000;
+const MAX_VM_MEMORY_BYTES: usize = 64 * 1024 * 1024; // 64 MiB (>= 512 pages)
+const MAX_MODULE_BYTES: usize = 512 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlkaneId {
@@ -22,11 +28,22 @@ pub struct AlkaneTransfer {
     pub value: u128,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct CallRequest {
     pub inputs: Vec<u128>,
     pub incoming_alkanes: Vec<AlkaneTransfer>,
+    /// Defaults to 880,000. An explicit zero represents genesis.
     pub height: u64,
+}
+
+impl Default for CallRequest {
+    fn default() -> Self {
+        Self {
+            inputs: Vec::new(),
+            incoming_alkanes: Vec::new(),
+            height: 880_000,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +66,7 @@ struct HostState {
     storage: BTreeMap<String, Vec<u8>>,
     block_height: u64,
     aborted: bool,
+    limits: StoreLimits,
 }
 
 pub struct AlkaneVm {
@@ -138,11 +156,13 @@ fn encode_context(
 fn decode_response(bytes: &[u8], aborted: bool) -> Result<CallResult, String> {
     let mut pos = 0usize;
     let take = |pos: &mut usize, n: usize| -> Result<&[u8], String> {
-        if *pos + n > bytes.len() {
-            return Err("truncated Alkanes response".to_string());
-        }
-        let slice = &bytes[*pos..*pos + n];
-        *pos += n;
+        let end = pos
+            .checked_add(n)
+            .ok_or_else(|| "response offset overflow".to_string())?;
+        let slice = bytes
+            .get(*pos..end)
+            .ok_or_else(|| "truncated Alkanes response".to_string())?;
+        *pos = end;
         Ok(slice)
     };
 
@@ -221,7 +241,15 @@ impl AlkaneVm {
     }
 
     pub fn with_self_id(wasm_bytes: &[u8], myself: AlkaneId) -> Result<Self, String> {
-        let engine = Engine::default();
+        if wasm_bytes.len() > MAX_MODULE_BYTES {
+            return Err(format!(
+                "WASM module size {} exceeds {MAX_MODULE_BYTES}-byte limit",
+                wasm_bytes.len()
+            ));
+        }
+        let mut config = Config::default();
+        config.consume_fuel(true);
+        let engine = Engine::new(&config);
         let module = Module::new(&engine, wasm_bytes)
             .map_err(|e| format!("failed to load WASM module: {e}"))?;
         Ok(Self {
@@ -243,6 +271,10 @@ impl AlkaneVm {
 
     fn instantiate(&self, state: HostState) -> Result<(Store<HostState>, wasmi::Instance), String> {
         let mut store = Store::new(&self.engine, state);
+        store.limiter(|s| &mut s.limits);
+        store
+            .set_fuel(DEFAULT_FUEL_BUDGET)
+            .map_err(|e| format!("failed to set VM fuel: {e}"))?;
         let mut linker = Linker::<HostState>::new(&self.engine);
 
         linker
@@ -331,12 +363,13 @@ impl AlkaneVm {
             .func_wrap(
                 "env",
                 "__height",
-                |mut caller: Caller<'_, HostState>, out_ptr: i32| {
-                    if let Some(Extern::Memory(mem)) = caller.get_export("memory") {
-                        let h = caller.data().block_height.to_le_bytes();
-                        let buf = mem.data_mut(&mut caller);
-                        let _ = write_array_buffer(buf, out_ptr, &h);
-                    }
+                |mut caller: Caller<'_, HostState>, out_ptr: i32| -> Result<(), wasmi::Error> {
+                    let Some(Extern::Memory(mem)) = caller.get_export("memory") else {
+                        return Err(wasmi::Error::new("missing memory for __height"));
+                    };
+                    let h = caller.data().block_height.to_le_bytes();
+                    write_array_buffer(mem.data_mut(&mut caller), out_ptr, &h)
+                        .map_err(wasmi::Error::new)
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -354,9 +387,39 @@ impl AlkaneVm {
         let instance = linker
             .instantiate(&mut store, &self.module)
             .map_err(|e| format!("failed to instantiate WASM: {e}"))?
-            .start(&mut store)
-            .map_err(|e| format!("failed to start WASM: {e}"))?;
+            .ensure_no_start(&mut store)
+            .map_err(|_| "WASM start section is forbidden in Alkanes contracts".to_string())?;
         Ok((store, instance))
+    }
+
+    fn default_limits() -> StoreLimits {
+        StoreLimitsBuilder::new()
+            .memory_size(MAX_VM_MEMORY_BYTES)
+            .tables(0)
+            .instances(1)
+            .build()
+    }
+
+    /// Verify the contract permits the 512-page (32 MiB) host-side memory growth
+    /// performed by the pinned Alkanes runtime (`alkanes-rs` `ea38c87`).
+    pub fn check_indexer_memory_growth(&self, target_pages: u64) -> Result<u64, String> {
+        let state = HostState {
+            context: Vec::new(),
+            storage: BTreeMap::new(),
+            block_height: 880_000,
+            aborted: false,
+            limits: Self::default_limits(),
+        };
+        let (mut store, instance) = self.instantiate(state)?;
+        let mem = instance
+            .get_memory(&store, "memory")
+            .ok_or_else(|| "missing memory export".to_string())?;
+        let cur = mem.size(&store);
+        if target_pages > cur {
+            mem.grow(&mut store, target_pages - cur)
+                .map_err(|e| format!("host memory growth to {target_pages} pages failed: {e}"))?;
+        }
+        Ok(mem.size(&store))
     }
 
     pub fn meta_json(&self) -> Result<String, String> {
@@ -365,6 +428,7 @@ impl AlkaneVm {
             storage: BTreeMap::new(),
             block_height: 880_000,
             aborted: false,
+            limits: Self::default_limits(),
         };
         let (mut store, instance) = self.instantiate(state)?;
         let meta_fn = instance
@@ -391,8 +455,9 @@ impl AlkaneVm {
         let state = HostState {
             context: ctx,
             storage: self.storage.clone(),
-            block_height: if req.height == 0 { 880_000 } else { req.height },
+            block_height: req.height,
             aborted: false,
+            limits: Self::default_limits(),
         };
         let (mut store, instance) = self.instantiate(state)?;
         let exec_fn = instance

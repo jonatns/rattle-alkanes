@@ -3,15 +3,22 @@
 use crate::ast::*;
 use crate::lexer::{Token, TokenKind, tokenize};
 
+const MAX_EXPR_DEPTH: usize = 32;
+
 pub fn parse(src: &str) -> Result<Contract, Diagnostic> {
     let tokens = tokenize(src)?;
-    let mut p = Parser { tokens, pos: 0 };
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        depth: 0,
+    };
     p.parse_contract()
 }
 
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -448,6 +455,12 @@ impl Parser {
             } else if self.peek().kind == TokenKind::RBrace {
                 tail = Some(Box::new(expr));
                 break;
+            } else if matches!(expr, Expr::If { .. }) {
+                // A conditional statement can be followed by another statement.
+                stmts.push(Stmt::Expr {
+                    span: expr.span(),
+                    expr,
+                });
             } else {
                 let tok = self.peek();
                 return Err(Diagnostic::new(
@@ -465,7 +478,16 @@ impl Parser {
     }
 
     fn parse_expr(&mut self) -> Result<Expr, Diagnostic> {
-        self.parse_implies()
+        if self.depth >= MAX_EXPR_DEPTH {
+            return Err(Diagnostic::new(
+                self.peek().span,
+                format!("expression nesting exceeds maximum depth of {MAX_EXPR_DEPTH}"),
+            ));
+        }
+        self.depth += 1;
+        let res = self.parse_implies();
+        self.depth -= 1;
+        res
     }
 
     fn parse_implies(&mut self) -> Result<Expr, Diagnostic> {
@@ -583,11 +605,19 @@ impl Parser {
 
     fn parse_unary(&mut self) -> Result<Expr, Diagnostic> {
         if self.peek().kind == TokenKind::Bang {
+            if self.depth >= MAX_EXPR_DEPTH {
+                return Err(Diagnostic::new(
+                    self.peek().span,
+                    format!("expression nesting exceeds maximum depth of {MAX_EXPR_DEPTH}"),
+                ));
+            }
             let span = self.advance().span;
-            let expr = self.parse_unary()?;
+            self.depth += 1;
+            let expr = self.parse_unary();
+            self.depth -= 1;
             return Ok(Expr::Unary {
                 op: UnaryOp::Not,
-                expr: Box::new(expr),
+                expr: Box::new(expr?),
                 span,
             });
         }
@@ -619,10 +649,18 @@ impl Parser {
                 self.advance();
                 let cond = self.parse_expr()?;
                 let then_branch = self.parse_block()?;
-                let else_branch = if self.eat(&TokenKind::Else) {
-                    Some(self.parse_block()?)
-                } else {
+                // Lower an else-if to a single-expression block so every pass
+                // shares the normal branch scoping and path conditions.
+                let else_branch = if !self.eat(&TokenKind::Else) {
                     None
+                } else if self.peek().kind == TokenKind::If {
+                    Some(Block {
+                        span: self.peek().span,
+                        stmts: Vec::new(),
+                        tail: Some(Box::new(self.parse_primary()?)),
+                    })
+                } else {
+                    Some(self.parse_block()?)
                 };
                 Ok(Expr::If {
                     cond: Box::new(cond),
@@ -739,6 +777,15 @@ impl Parser {
                         }
                     }
                     self.expect(&TokenKind::RParen, "`)`")?;
+                    if name == "block_height" {
+                        if !args.is_empty() {
+                            return Err(Diagnostic::new(
+                                tok.span,
+                                "`block_height()` takes no arguments",
+                            ));
+                        }
+                        return Ok(Expr::BlockHeight(tok.span));
+                    }
                     Ok(Expr::Call {
                         name,
                         args,

@@ -2,6 +2,7 @@
 //! verified Alkanes smart contracts on Bitcoin.
 
 mod mcp;
+mod readiness;
 
 use std::fs;
 use std::io::Write;
@@ -59,6 +60,27 @@ enum Commands {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// Check reproducibility, WASM policy, local Z3 claims and embedded VM behavior
+    Audit {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Print a machine-readable scorecard
+        #[arg(long)]
+        json: bool,
+    },
+    /// Estimate deployment costs offline without keys, signing or broadcast
+    DeployPlan {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Positive integer satoshis per virtual byte
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        fee_rate: u64,
+        #[arg(long, value_enum)]
+        network: readiness::Network,
+        /// Include both compressed and raw WASM in base64
+        #[arg(long)]
+        json: bool,
+    },
     /// Verify candidate bytecode (file path, hex, or base64) byte-for-byte against src/main.rt
     Verify {
         /// Path to .wasm file, or raw hex/base64 bytecode string
@@ -115,6 +137,13 @@ pub fn run() -> ExitCode {
         Commands::Build { dir } => cmd_build(&dir).map(|_| ()),
         Commands::Prove { dir } => cmd_prove(&dir),
         Commands::Test { dir } => cmd_test(&dir),
+        Commands::Audit { dir, json } => readiness::cmd_audit(&dir, json),
+        Commands::DeployPlan {
+            dir,
+            fee_rate,
+            network,
+            json,
+        } => readiness::cmd_deploy_plan(&dir, fee_rate, network, json),
         Commands::Verify { target, dir } => cmd_verify(&target, &dir),
         Commands::Client { dir } => cmd_client(&dir),
         Commands::Fmt { check, dir } => cmd_fmt(&dir, check),
@@ -217,10 +246,15 @@ fn cmd_new(dir: &Path, template_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn compile_project(dir: &Path) -> Result<(PathBuf, CompileOutput), String> {
+fn read_project(dir: &Path) -> Result<(PathBuf, String), String> {
     let src_file = source_path(dir);
     let src = fs::read_to_string(&src_file)
         .map_err(|e| format!("failed to read `{}`: {e}", src_file.display()))?;
+    Ok((src_file, src))
+}
+
+fn compile_project(dir: &Path) -> Result<(PathBuf, CompileOutput), String> {
+    let (src_file, src) = read_project(dir)?;
     let out = compile(&src).map_err(|d| format!("{}: {d}", src_file.display()))?;
     Ok((src_file, out))
 }
@@ -256,7 +290,7 @@ fn cmd_build(dir: &Path) -> Result<CompileOutput, String> {
 
     // Bitcoin witness discount (1/4 weight) + ~150 vB base envelope overhead at 2 sat/vB.
     let witness_vb = gz.len().div_ceil(4);
-    let total_vb = 150 + witness_vb;
+    let total_vb = readiness::REVEAL_OVERHEAD_VB + witness_vb;
     let est_sats_2 = total_vb * 2;
 
     println!("Built `{}` (pure-Rust Alkanes compiler)", out.contract_name);
@@ -302,47 +336,49 @@ pub fn run_z3_on_smt(smt2: &str, obligations: &[ProofObligation]) -> Result<Proo
         .spawn()
         .map_err(|e| format!("failed to launch z3: {e}"))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(smt2.as_bytes())
+    // Drain the solver's stdout and stderr while feeding it the script. A
+    // large set of claims can otherwise block on two full pipes.
+    let mut stdin = child.stdin.take().ok_or("missing Z3 stdin pipe")?;
+    let output = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(smt2.as_bytes()));
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("failed waiting for z3: {e}"))?;
+        writer
+            .join()
+            .map_err(|_| "Z3 input writer panicked")?
             .map_err(|e| format!("failed to write SMT2 to z3: {e}"))?;
-    }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("failed waiting for z3: {e}"))?;
+        Ok::<_, String>(output)
+    })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
-    if !output.status.success() && stdout.trim().is_empty() {
+    if !output.status.success() || stdout.contains("(error ") {
         return Err(format!(
-            "z3 exited with {}: {}",
+            "z3 exited with {}: {} {}",
             output.status,
-            stderr.trim()
+            stderr.trim(),
+            stdout.trim()
         ));
     }
 
-    // Parse paired `CLAIM: <name>` and solver verdict lines.
-    let mut verdicts = std::collections::HashMap::new();
-    let mut current_claim: Option<String> = None;
-    for raw_line in stdout.lines() {
-        let line = raw_line.trim().trim_matches('"');
-        if let Some(name) = line.strip_prefix("CLAIM: ") {
-            current_claim = Some(name.trim().to_string());
-        } else if matches!(line, "unsat" | "sat" | "unknown")
-            && let Some(cname) = current_claim.take()
-        {
-            verdicts.insert(cname, line.to_string());
-        }
-    }
-
+    // Require exactly one ordered verdict per claim. A duplicate, malformed,
+    // or missing response must never count as a proof.
+    let mut lines = stdout.lines().map(str::trim).filter(|s| !s.is_empty());
     let mut claims = Vec::with_capacity(obligations.len());
     let mut unsat_claims = 0usize;
     for ob in obligations {
-        let status = verdicts
-            .get(&ob.name)
-            .cloned()
-            .unwrap_or_else(|| "missing".to_string());
+        let label = lines.next().unwrap_or_default().trim_matches('"');
+        if label.strip_prefix("CLAIM: ") != Some(ob.name.as_str()) {
+            return Err(format!(
+                "expected Z3 claim `{}`, received `{label}`",
+                ob.name
+            ));
+        }
+        let status = lines.next().unwrap_or_default();
+        if !matches!(status, "unsat" | "sat" | "unknown") {
+            return Err(format!("invalid Z3 verdict for `{}`: `{status}`", ob.name));
+        }
         if status == "unsat" {
             unsat_claims += 1;
         }
@@ -351,8 +387,11 @@ pub fn run_z3_on_smt(smt2: &str, obligations: &[ProofObligation]) -> Result<Proo
             fn_name: ob.fn_name.clone(),
             kind: ob.kind.clone(),
             description: ob.description.clone(),
-            status,
+            status: status.to_owned(),
         });
+    }
+    if let Some(extra) = lines.next() {
+        return Err(format!("unexpected Z3 output: {extra}"));
     }
 
     let upstream_rattle_native = match Command::new("rattle-run").arg("--version").output() {
@@ -361,7 +400,7 @@ pub fn run_z3_on_smt(smt2: &str, obligations: &[ProofObligation]) -> Result<Proo
     };
 
     Ok(ProofReport {
-        ok: unsat_claims == obligations.len(),
+        ok: !obligations.is_empty() && unsat_claims == obligations.len(),
         solver: "z3 (QF_NIA)".to_string(),
         solver_version,
         total_claims: obligations.len(),
@@ -394,6 +433,9 @@ fn cmd_prove(dir: &Path) -> Result<(), String> {
     }
     println!("  receipt: {}", receipt_path.display());
 
+    if report.total_claims == 0 {
+        return Err("no Z3 obligations were generated".into());
+    }
     if !report.ok {
         return Err(format!(
             "{} proof obligation(s) failed Z3 verification",
@@ -405,33 +447,49 @@ fn cmd_prove(dir: &Path) -> Result<(), String> {
 
 fn cmd_test(dir: &Path) -> Result<(), String> {
     let out = cmd_build(dir)?;
-    let mut vm = AlkaneVm::new(&out.wasm)?;
-    let meta_str = vm.meta_json()?;
-    let meta: serde_json::Value =
-        serde_json::from_str(&meta_str).map_err(|e| format!("invalid __meta JSON: {e}"))?;
-    if meta["contract"] != out.contract_name {
-        return Err("__meta contract name mismatch".to_string());
+    let mut checks = Vec::new();
+    println!("\nEmbedded Alkanes VM tests (`{}`):", out.contract_name);
+    let result = run_vm_checks(&out, &mut checks);
+    for check in &checks {
+        println!("  [PASS] {check}");
     }
+    result?;
+    println!("\nAll {} embedded VM check(s) passed.", checks.len());
+    Ok(())
+}
 
-    let mut passed = 0usize;
+fn run_vm_checks(out: &CompileOutput, checks: &mut Vec<String>) -> Result<(), String> {
+    let mut vm = AlkaneVm::new(&out.wasm)?;
     let mut check = |label: &str, cond: bool| -> Result<(), String> {
         if !cond {
             return Err(format!("test failed: {label}"));
         }
-        passed += 1;
-        println!("  [PASS] {label}");
+        checks.push(label.to_owned());
         Ok(())
     };
+    check(
+        "__meta ABI matches compiled contract",
+        vm.meta_json()? == out.abi_json,
+    )?;
 
-    println!("\nEmbedded Alkanes VM tests (`{}`):", out.contract_name);
-    check("__meta ABI matches compiled contract", true)?;
-
-    // Unknown opcode always reverts cleanly.
+    // No user-defined u32 opcode can collide with this input.
     let bad_op = vm.execute(CallRequest {
-        inputs: vec![999_999],
+        inputs: vec![u128::MAX],
         ..Default::default()
     })?;
-    check("unknown opcode 999999 reverts cleanly", bad_op.aborted)?;
+    check(
+        "oversized opcode reverts without state changes or transfers",
+        bad_op.aborted
+            && bad_op.error_message.as_deref() == Some("unknown opcode")
+            && bad_op.outgoing_alkanes.is_empty()
+            && bad_op.raw_storage_writes.is_empty()
+            && vm.storage().is_empty(),
+    )?;
+    let empty = vm.execute(CallRequest::default())?;
+    check(
+        "empty calldata rejected",
+        empty.aborted && empty.error_message.as_deref() == Some("invalid input"),
+    )?;
 
     let methods: std::collections::HashMap<&str, u32> = out
         .abi
@@ -524,7 +582,14 @@ fn cmd_test(dir: &Path) -> Result<(), String> {
             inputs: vec![init_op],
             ..Default::default()
         })?;
-        check("initialize sets zero supply", init.ok)?;
+        check(
+            "initialize sets zero supply",
+            init.ok
+                && init
+                    .raw_storage_writes
+                    .get("/supply")
+                    .is_some_and(|data| data == &[0; 16]),
+        )?;
 
         let dup = vm.execute(CallRequest {
             inputs: vec![init_op],
@@ -538,7 +603,15 @@ fn cmd_test(dir: &Path) -> Result<(), String> {
         })?;
         check(
             "mint emits self-transfer and updates /supply",
-            m1.ok && m1.outgoing_alkanes.len() == 1 && m1.outgoing_alkanes[0].value > 0,
+            m1.ok
+                && m1.outgoing_alkanes.len() == 1
+                && m1.outgoing_alkanes[0].id == (AlkaneId { block: 2, tx: 3 })
+                && m1.outgoing_alkanes[0].value > 0
+                && m1
+                    .raw_storage_writes
+                    .get("/supply")
+                    .and_then(|s| decode_u128_le(s))
+                    == Some(m1.outgoing_alkanes[0].value),
         )?;
     } else if methods.contains_key("initialize") && methods.contains_key("increment") {
         let init_op = methods["initialize"] as u128;
@@ -549,6 +622,11 @@ fn cmd_test(dir: &Path) -> Result<(), String> {
             ..Default::default()
         })?;
         check("initialize counter", init.ok)?;
+        let dup = vm.execute(CallRequest {
+            inputs: vec![init_op],
+            ..Default::default()
+        })?;
+        check("duplicate initialize rejected", dup.aborted)?;
 
         let inc = vm.execute(CallRequest {
             inputs: vec![inc_op, 7],
@@ -560,7 +638,6 @@ fn cmd_test(dir: &Path) -> Result<(), String> {
         )?;
     }
 
-    println!("\nAll {passed} embedded VM check(s) passed.");
     Ok(())
 }
 

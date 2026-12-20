@@ -8,7 +8,7 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 use rattle_alkanes_compiler::{
-    ContractAbi, Diagnostic, ProofObligation, all_templates, compile, format_source,
+    ContractAbi, Diagnostic, ProofObligation, SecurityAudit, all_templates, compile, format_source,
 };
 
 #[derive(Serialize)]
@@ -24,6 +24,8 @@ struct CompileResponse {
     wasm_size: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audit: Option<SecurityAudit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     abi: Option<ContractAbi>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -48,7 +50,7 @@ struct FormatResponse {
 }
 
 /// Compile a Rattle Alkanes `.rt` contract directly in the browser.
-/// Returns a JSON string with either `{ ok: true, wasm_base64, sha256, abi, smt2, client_ts, ... }`
+/// Returns a JSON string with either `{ ok: true, wasm_base64, sha256, audit, abi, smt2, client_ts, ... }`
 /// or `{ ok: false, error: { line, col, message, suggestion } }`.
 #[wasm_bindgen]
 pub fn compile_rattle(source: &str) -> String {
@@ -60,6 +62,7 @@ pub fn compile_rattle(source: &str) -> String {
             wasm_size: Some(out.wasm.len()),
             wasm_base64: Some(BASE64.encode(&out.wasm)),
             sha256: Some(out.sha256),
+            audit: Some(out.audit),
             abi: Some(out.abi),
             abi_json: Some(out.abi_json),
             smt2: Some(out.smt2),
@@ -74,6 +77,7 @@ pub fn compile_rattle(source: &str) -> String {
             wasm_base64: None,
             wasm_size: None,
             sha256: None,
+            audit: None,
             abi: None,
             abi_json: None,
             smt2: None,
@@ -117,4 +121,20 @@ pub fn format_rattle(source: &str) -> String {
 #[wasm_bindgen]
 pub fn list_templates() -> String {
     serde_json::to_string(&all_templates()).unwrap_or_else(|_| "[]".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_response_reports_bytecode_checks_only_on_success() {
+        let source = "alkane Clock { #[opcode(0)] pub fn now() -> u64 { block_height() } }";
+        let ok: serde_json::Value = serde_json::from_str(&compile_rattle(source)).unwrap();
+        assert_eq!(ok["audit"]["passed"], true);
+        assert!(!ok["audit"]["checks"].as_array().unwrap().is_empty());
+        let error: serde_json::Value = serde_json::from_str(&compile_rattle("bad")).unwrap();
+        assert_eq!(error["ok"], false);
+        assert!(error.get("audit").is_none());
+    }
 }

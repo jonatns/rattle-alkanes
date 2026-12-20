@@ -15,15 +15,17 @@ use wasm_encoder::{
 };
 
 use crate::ast::*;
+use crate::audit::{SecurityAudit, audit_wasm};
 use crate::check::CheckedContract;
 
+const PURE_ERR_PTR: u32 = 4;
 const REPLY_LEN_PTR: u32 = 252;
 const REPLY_PTR: u32 = 256;
-const REPLY_CLEAR_LEN: u32 = 768; // clears [256, 1024)
-const ARENA_START: u32 = 1024;
+const MIN_REPLY_LEN: u32 = 768;
 const MAX_CTX_LEN: u32 = 4096;
 const MAX_OUTGOING: u32 = 8;
 const MAX_INCOMING: u32 = 16;
+const HEIGHT_IMPORT: u32 = 5;
 
 // Built-in error messages (stable Alkanes revert strings).
 const ERR_INVALID_INPUT: &str = "invalid input";
@@ -38,6 +40,7 @@ const ERR_OVERFLOW: &str = "arithmetic overflow";
 const ERR_UNDERFLOW: &str = "arithmetic underflow";
 const ERR_DIV_ZERO: &str = "division by zero";
 const ERR_TOO_MANY_TRANSFERS: &str = "too many transfers";
+const ERR_PRECONDITION: &str = "precondition failed";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AbiParam {
@@ -243,6 +246,8 @@ struct CodegenCtx<'a> {
     ctx_ptr: u32,
     ctx_len_ptr: u32,
     memory_pages: u64,
+    reply_len: u32,
+    height_ptr: Option<u32>,
     has_pool: bool,
     storage_layouts: Vec<StorageLayout>,
     storage_index: HashMap<String, usize>,
@@ -267,8 +272,8 @@ struct CodegenCtx<'a> {
     fn_execute: u32,
 }
 
-fn collect_error_strings(contract: &Contract) -> Vec<String> {
-    let mut set: BTreeMap<String, ()> = BTreeMap::new();
+fn collect_error_strings(checked: &CheckedContract) -> impl Iterator<Item = String> {
+    let mut errors = checked.info.errors.clone();
     for builtin in [
         ERR_INVALID_INPUT,
         ERR_INVALID_ASSETS,
@@ -282,61 +287,21 @@ fn collect_error_strings(contract: &Contract) -> Vec<String> {
         ERR_UNDERFLOW,
         ERR_DIV_ZERO,
         ERR_TOO_MANY_TRANSFERS,
+        ERR_PRECONDITION,
     ] {
-        set.insert(builtin.to_string(), ());
+        errors.insert(builtin.to_string());
     }
-    fn visit_block(block: &Block, set: &mut BTreeMap<String, ()>) {
-        for stmt in &block.stmts {
-            match stmt {
-                Stmt::Require { message, .. } => {
-                    set.insert(message.clone(), ());
-                }
-                Stmt::Let { value, .. }
-                | Stmt::StorageSet { value, .. }
-                | Stmt::Expr { expr: value, .. } => visit_expr(value, set),
-                Stmt::TransferSelf { amount, .. } => visit_expr(amount, set),
-                Stmt::Return { value: Some(v), .. } => visit_expr(v, set),
-                _ => {}
-            }
-        }
-        if let Some(tail) = &block.tail {
-            visit_expr(tail, set);
-        }
-    }
-    fn visit_expr(expr: &Expr, set: &mut BTreeMap<String, ()>) {
-        match expr {
-            Expr::Unary { expr, .. } => visit_expr(expr, set),
-            Expr::Binary { lhs, rhs, .. } => {
-                visit_expr(lhs, set);
-                visit_expr(rhs, set);
-            }
-            Expr::If {
-                cond,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                visit_expr(cond, set);
-                visit_block(then_branch, set);
-                if let Some(eb) = else_branch {
-                    visit_block(eb, set);
-                }
-            }
-            Expr::Call { args, .. } => {
-                for a in args {
-                    visit_expr(a, set);
-                }
-            }
-            _ => {}
-        }
-    }
-    for f in &contract.functions {
-        visit_block(&f.body, &mut set);
-    }
-    set.into_keys().collect()
+    errors.into_iter()
 }
 
 pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, String), Diagnostic> {
+    let (wasm, abi, json, _) = emit_audited_wasm(checked)?;
+    Ok((wasm, abi, json))
+}
+
+pub(crate) fn emit_audited_wasm(
+    checked: &CheckedContract,
+) -> Result<(Vec<u8>, ContractAbi, String, SecurityAudit), Diagnostic> {
     let abi = build_abi(&checked.contract);
     let abi_json = serde_json::to_string(&abi).map_err(|e| {
         Diagnostic::new(
@@ -345,7 +310,30 @@ pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, Str
         )
     })?;
 
-    let mut arena = Arena::new(ARENA_START);
+    // Size the reply for the worst case: transfer count, all transfers,
+    // write count, every key/value with lengths, and a 96-byte pool result.
+    // A long key or many dirty fields must never overwrite the static arena.
+    let max_reply = 20
+        + MAX_OUTGOING as usize * 48
+        + 96
+        + checked
+            .contract
+            .storage
+            .iter()
+            .map(|field| 8 + field.key.len() + field.ty.byte_len() as usize)
+            .sum::<usize>();
+    if max_reply > 262_144 || checked.contract.storage.len() > 1024 {
+        return Err(Diagnostic::new(
+            checked.contract.span,
+            "worst-case reply exceeds Alkanes host limits",
+        ));
+    }
+    let reply_len = MIN_REPLY_LEN.max(max_reply as u32);
+    let mut arena = Arena::new(REPLY_PTR + reply_len);
+    let height_ptr = checked
+        .info
+        .uses_height
+        .then(|| arena.alloc_zero_buffer(8).1);
     let (_, meta_ptr) = arena.alloc_prefixed(abi_json.as_bytes());
 
     let mut storage_layouts = Vec::new();
@@ -368,7 +356,7 @@ pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, Str
     }
 
     let mut err_ptrs = BTreeMap::new();
-    for msg in collect_error_strings(&checked.contract) {
+    for msg in collect_error_strings(checked) {
         let (len_ptr, _) = arena.alloc_prefixed(msg.as_bytes());
         err_ptrs.insert(msg, len_ptr);
     }
@@ -385,7 +373,7 @@ pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, Str
     let fn_storage_load = 3;
     let fn_abort = 4;
 
-    let mut next_fn = 5u32;
+    let mut next_fn = HEIGHT_IMPORT + u32::from(height_ptr.is_some());
     let fn_meta = next_fn;
     next_fn += 1;
     let fn_reply = next_fn;
@@ -437,6 +425,8 @@ pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, Str
         ctx_ptr,
         ctx_len_ptr,
         memory_pages,
+        reply_len,
+        height_ptr,
         has_pool,
         storage_layouts,
         storage_index,
@@ -474,6 +464,10 @@ pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, Str
     imports.import("env", "__request_storage", EntityType::Function(t_i32_i32));
     imports.import("env", "__load_storage", EntityType::Function(t_i32_i32_i32));
     imports.import("env", "abort", EntityType::Function(t_abort));
+    if height_ptr.is_some() {
+        let t_height = types.intern(vec![ValType::I32], vec![]);
+        imports.import("env", "__height", EntityType::Function(t_height));
+    }
 
     let mut funcs = FunctionSection::new();
     let mut code = CodeSection::new();
@@ -523,9 +517,11 @@ pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, Str
     code.function(&emit_execute(&ctx, &opcode_fns));
 
     let mut memories = MemorySection::new();
+    // Keep initial memory small while allowing host-side growth to >= 512 pages
+    // (required by alkanes-rs ea38c87); guest memory.grow remains forbidden.
     memories.memory(MemoryType {
         minimum: ctx.memory_pages,
-        maximum: Some(ctx.memory_pages),
+        maximum: None,
         memory64: false,
         shared: false,
         page_size_log2: None,
@@ -551,16 +547,21 @@ pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, Str
     module.section(&data);
 
     let wasm = module.finish();
-    wasmparser::Validator::new()
-        .validate_all(&wasm)
-        .map_err(|e| {
-            Diagnostic::new(
-                checked.contract.span,
-                format!("internal codegen error: emitted invalid WASM ({e})"),
-            )
-        })?;
-
-    Ok((wasm, abi, abi_json))
+    let audit = audit_wasm(&wasm);
+    if let Some(check) = audit
+        .checks
+        .iter()
+        .find(|c| c.name == "validation" && !c.passed)
+    {
+        return Err(Diagnostic::new(
+            checked.contract.span,
+            format!(
+                "internal codegen error: emitted invalid WASM ({})",
+                check.detail
+            ),
+        ));
+    }
+    Ok((wasm, abi, abi_json, audit))
 }
 
 fn emit_meta(ctx: &CodegenCtx) -> Function {
@@ -715,6 +716,7 @@ struct Scope {
     is_handler: bool,
     fn_ret: Type,
     out_count: u32,
+    pool_consumed: u32,
     dirty_locals: Vec<u32>,
     scalar_val_locals: Vec<Option<u32>>,
 }
@@ -722,7 +724,7 @@ struct Scope {
 impl Scope {
     fn expr_type(&self, ctx: &CodegenCtx, expr: &Expr) -> Type {
         match expr {
-            Expr::Int(_, _) => Type::U64,
+            Expr::Int(_, _) | Expr::BlockHeight(_) => Type::U64,
             Expr::Bool(_, _) => Type::Bool,
             Expr::Ident(n, _) => {
                 if let Some((_, ty)) = self.locals.get(n) {
@@ -736,7 +738,7 @@ impl Scope {
                 BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Type::U64,
                 _ => Type::Bool,
             },
-            Expr::If { then_branch, .. } => self.block_type(ctx, then_branch),
+            Expr::If { span, .. } => ctx.checked.info.types[&span.offset],
             Expr::Call { name, .. } => ctx
                 .checked
                 .fn_sigs
@@ -748,14 +750,6 @@ impl Scope {
             Expr::PoolSeed { .. } => Type::Void,
             Expr::PoolReadState { .. } => Type::Bytes,
             Expr::PoolSwapWith { .. } | Expr::PoolQuoteWith { .. } => Type::U64,
-        }
-    }
-
-    fn block_type(&self, ctx: &CodegenCtx, block: &Block) -> Type {
-        if let Some(tail) = &block.tail {
-            self.expr_type(ctx, tail)
-        } else {
-            Type::Void
         }
     }
 }
@@ -771,6 +765,7 @@ fn emit_pure_fn(ctx: &CodegenCtx, f: &FnDef) -> Result<Function, Diagnostic> {
         is_handler: false,
         fn_ret: f.ret,
         out_count: 0,
+        pool_consumed: 0,
         dirty_locals: Vec::new(),
         scalar_val_locals: Vec::new(),
     };
@@ -785,6 +780,7 @@ fn emit_opcode_handler(ctx: &CodegenCtx, f: &FnDef) -> Result<Function, Diagnost
         locals.insert(name.clone(), (idx as u32, *ty));
     }
     let out_count = e.alloc_local(ValType::I32);
+    let pool_consumed = e.alloc_local(ValType::I32);
     let mut dirty_locals = Vec::with_capacity(ctx.storage_layouts.len());
     let mut scalar_val_locals = Vec::with_capacity(ctx.storage_layouts.len());
     for sl in &ctx.storage_layouts {
@@ -800,9 +796,19 @@ fn emit_opcode_handler(ctx: &CodegenCtx, f: &FnDef) -> Result<Function, Diagnost
         is_handler: true,
         fn_ret: f.ret,
         out_count,
+        pool_consumed,
         dirty_locals,
         scalar_val_locals,
     };
+
+    // Enforce declared opcode preconditions at runtime so SMT assumptions match execution.
+    for req in &f.requires {
+        emit_expr(ctx, &mut e, &mut scope, req)?;
+        e.emit(I::I32Eqz);
+        e.emit(I::If(BlockType::Empty));
+        emit_fail_return(ctx, &mut e, ERR_PRECONDITION);
+        e.emit(I::End);
+    }
 
     let produces_value = f.body.tail.is_some();
     emit_block(ctx, &mut e, &mut scope, &f.body, produces_value)?;
@@ -831,6 +837,45 @@ fn emit_fail_return(ctx: &CodegenCtx, e: &mut FuncEmitter, msg: &str) {
     e.emit(I::I32Const(ptr as i32));
     e.emit(I::Call(ctx.fn_fail));
     e.emit(I::Return);
+}
+
+fn emit_checked_fail(ctx: &CodegenCtx, e: &mut FuncEmitter, scope: &Scope, msg: &str) {
+    if scope.is_handler {
+        emit_fail_return(ctx, e, msg);
+    } else {
+        let ptr = ctx.err_ptrs[msg];
+        e.emit(I::I32Const(PURE_ERR_PTR as i32));
+        e.emit(I::I32Const(ptr as i32));
+        e.emit(I::I32Store(mem(0, 2)));
+        match scope.fn_ret {
+            Type::U64 => e.emit(I::I64Const(0)),
+            _ => e.emit(I::I32Const(0)),
+        }
+        e.emit(I::Return);
+    }
+}
+
+fn emit_propagate_pure_err(ctx: &CodegenCtx, e: &mut FuncEmitter, scope: &Scope, callee_ret: Type) {
+    let saved = e.alloc_local(val_type(callee_ret));
+    let err = e.alloc_local(ValType::I32);
+    e.emit(I::LocalSet(saved));
+    e.emit(I::I32Const(PURE_ERR_PTR as i32));
+    e.emit(I::I32Load(mem(0, 2)));
+    e.emit(I::LocalTee(err));
+    e.emit(I::If(BlockType::Empty));
+    if scope.is_handler {
+        e.emit(I::LocalGet(err));
+        e.emit(I::Call(ctx.fn_fail));
+        e.emit(I::Return);
+    } else {
+        match scope.fn_ret {
+            Type::U64 => e.emit(I::I64Const(0)),
+            _ => e.emit(I::I32Const(0)),
+        }
+        e.emit(I::Return);
+    }
+    e.emit(I::End);
+    e.emit(I::LocalGet(saved));
 }
 
 fn emit_finalize_reply(
@@ -1000,8 +1045,8 @@ fn emit_block(
     let saved_locals = scope.locals.clone();
     for stmt in &block.stmts {
         match stmt {
-            Stmt::Let { name, value, .. } => {
-                let ty = scope.expr_type(ctx, value);
+            Stmt::Let { name, value, span } => {
+                let ty = ctx.checked.info.types[&span.offset];
                 emit_expr(ctx, e, scope, value)?;
                 let l = e.alloc_local(val_type(ty));
                 e.emit(I::LocalSet(l));
@@ -1125,6 +1170,16 @@ fn emit_expr(
                 e.emit(I::LocalGet(*idx));
             } else if let Some(val) = ctx.checked.consts_by_name.get(name) {
                 e.emit(I::I64Const(*val as i64));
+            } else if scope.is_handler && ctx.storage_index.contains_key(name) {
+                emit_expr(
+                    ctx,
+                    e,
+                    scope,
+                    &Expr::StorageGet {
+                        field: name.clone(),
+                        span: *span,
+                    },
+                )?;
             } else {
                 return Err(Diagnostic::new(
                     *span,
@@ -1165,7 +1220,7 @@ fn emit_expr(
                 e.emit(I::I32Const(1));
                 e.emit(I::End);
             }
-            BinOp::Add if scope.is_handler => {
+            BinOp::Add => {
                 let l = e.alloc_local(ValType::I64);
                 let r = e.alloc_local(ValType::I64);
                 let sum = e.alloc_local(ValType::I64);
@@ -1180,11 +1235,11 @@ fn emit_expr(
                 e.emit(I::LocalGet(l));
                 e.emit(I::I64LtU);
                 e.emit(I::If(BlockType::Empty));
-                emit_fail_return(ctx, e, ERR_OVERFLOW);
+                emit_checked_fail(ctx, e, scope, ERR_OVERFLOW);
                 e.emit(I::End);
                 e.emit(I::LocalGet(sum));
             }
-            BinOp::Sub if scope.is_handler => {
+            BinOp::Sub => {
                 let l = e.alloc_local(ValType::I64);
                 let r = e.alloc_local(ValType::I64);
                 emit_expr(ctx, e, scope, lhs)?;
@@ -1195,13 +1250,13 @@ fn emit_expr(
                 e.emit(I::LocalGet(r));
                 e.emit(I::I64LtU);
                 e.emit(I::If(BlockType::Empty));
-                emit_fail_return(ctx, e, ERR_UNDERFLOW);
+                emit_checked_fail(ctx, e, scope, ERR_UNDERFLOW);
                 e.emit(I::End);
                 e.emit(I::LocalGet(l));
                 e.emit(I::LocalGet(r));
                 e.emit(I::I64Sub);
             }
-            BinOp::Mul if scope.is_handler => {
+            BinOp::Mul => {
                 let l = e.alloc_local(ValType::I64);
                 let r = e.alloc_local(ValType::I64);
                 let prod = e.alloc_local(ValType::I64);
@@ -1223,12 +1278,12 @@ fn emit_expr(
                 e.emit(I::LocalGet(l));
                 e.emit(I::I64Ne);
                 e.emit(I::If(BlockType::Empty));
-                emit_fail_return(ctx, e, ERR_OVERFLOW);
+                emit_checked_fail(ctx, e, scope, ERR_OVERFLOW);
                 e.emit(I::End);
                 e.emit(I::End);
                 e.emit(I::LocalGet(prod));
             }
-            BinOp::Div | BinOp::Rem if scope.is_handler => {
+            BinOp::Div | BinOp::Rem => {
                 let l = e.alloc_local(ValType::I64);
                 let r = e.alloc_local(ValType::I64);
                 emit_expr(ctx, e, scope, lhs)?;
@@ -1237,7 +1292,7 @@ fn emit_expr(
                 e.emit(I::LocalTee(r));
                 e.emit(I::I64Eqz);
                 e.emit(I::If(BlockType::Empty));
-                emit_fail_return(ctx, e, ERR_DIV_ZERO);
+                emit_checked_fail(ctx, e, scope, ERR_DIV_ZERO);
                 e.emit(I::End);
                 e.emit(I::LocalGet(l));
                 e.emit(I::LocalGet(r));
@@ -1252,18 +1307,20 @@ fn emit_expr(
                 emit_expr(ctx, e, scope, lhs)?;
                 emit_expr(ctx, e, scope, rhs)?;
                 match op {
-                    BinOp::Add => e.emit(I::I64Add),
-                    BinOp::Sub => e.emit(I::I64Sub),
-                    BinOp::Mul => e.emit(I::I64Mul),
-                    BinOp::Div => e.emit(I::I64DivU),
-                    BinOp::Rem => e.emit(I::I64RemU),
                     BinOp::Eq => e.emit(if lt == Type::Bool { I::I32Eq } else { I::I64Eq }),
                     BinOp::Ne => e.emit(if lt == Type::Bool { I::I32Ne } else { I::I64Ne }),
                     BinOp::Lt => e.emit(I::I64LtU),
                     BinOp::Le => e.emit(I::I64LeU),
                     BinOp::Gt => e.emit(I::I64GtU),
                     BinOp::Ge => e.emit(I::I64GeU),
-                    BinOp::And | BinOp::Or | BinOp::Implies => unreachable!(),
+                    BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::Rem
+                    | BinOp::And
+                    | BinOp::Or
+                    | BinOp::Implies => unreachable!(),
                 }
             }
         },
@@ -1273,7 +1330,7 @@ fn emit_expr(
             else_branch,
             ..
         } => {
-            let ty = scope.block_type(ctx, then_branch);
+            let ty = scope.expr_type(ctx, expr);
             let bt = match ty {
                 Type::Void => BlockType::Empty,
                 other => BlockType::Result(val_type(other)),
@@ -1292,7 +1349,19 @@ fn emit_expr(
                 emit_expr(ctx, e, scope, arg)?;
             }
             let target = ctx.pure_fn_indices[name];
+            let ret_ty = ctx.checked.fn_sigs[name].1;
             e.emit(I::Call(target));
+            emit_propagate_pure_err(ctx, e, scope, ret_ty);
+        }
+        Expr::BlockHeight(_) => {
+            // alloc_zero_buffer embeds the 4-byte LE capacity (8) at ptr - 4.
+            let ptr = ctx
+                .height_ptr
+                .expect("height buffer allocated for intrinsic");
+            e.emit(I::I32Const(ptr as i32));
+            e.emit(I::Call(HEIGHT_IMPORT));
+            e.emit(I::I32Const(ptr as i32));
+            e.emit(I::I64Load(mem(0, 3)));
         }
         Expr::StorageIsEmpty { field, .. } => {
             let idx = ctx.storage_index[field];
@@ -1467,6 +1536,12 @@ fn emit_pool_seed(
     emit_expr(ctx, e, scope, max_reserve)?;
     e.emit(I::LocalSet(max_loc));
 
+    // Prevent double-crediting incoming assets across multiple pool ops in one call.
+    e.emit(I::LocalGet(scope.pool_consumed));
+    e.emit(I::If(BlockType::Empty));
+    emit_fail_return(ctx, e, ERR_INVALID_ASSETS);
+    e.emit(I::End);
+
     // Must receive exactly 2 incoming alkanes.
     e.emit(I::I32Const((ctx.ctx_ptr + 80) as i32));
     e.emit(I::I32Load(mem(0, 2)));
@@ -1497,6 +1572,8 @@ fn emit_pool_seed(
     emit_pool_validate_reserves(ctx, e, sl.val_ptr, Some(max_loc));
     e.emit(I::I32Const(1));
     e.emit(I::LocalSet(scope.dirty_locals[idx]));
+    e.emit(I::I32Const(1));
+    e.emit(I::LocalSet(scope.pool_consumed));
     Ok(())
 }
 
@@ -1596,6 +1673,7 @@ fn emit_pool_quote(
     e.emit(I::LocalGet(y));
     e.emit(I::LocalGet(dx));
     e.emit(I::Call(ctx.pure_fn_indices[quote_fn]));
+    emit_propagate_pure_err(ctx, e, scope, Type::U64);
     e.emit(I::LocalTee(out));
     e.emit(I::LocalGet(y));
     e.emit(I::I64GeU);
@@ -1634,6 +1712,12 @@ fn emit_pool_swap(
     e.emit(I::LocalSet(min_out));
     emit_expr(ctx, e, scope, max_reserve_expr)?;
     e.emit(I::LocalSet(max_loc));
+
+    // Prevent double-crediting the incoming deposit across multiple swaps in one call.
+    e.emit(I::LocalGet(scope.pool_consumed));
+    e.emit(I::If(BlockType::Empty));
+    emit_fail_return(ctx, e, ERR_INVALID_ASSETS);
+    e.emit(I::End);
 
     // Must receive exactly 1 incoming alkane.
     e.emit(I::I32Const((ctx.ctx_ptr + 80) as i32));
@@ -1729,6 +1813,7 @@ fn emit_pool_swap(
     e.emit(I::LocalGet(y));
     e.emit(I::LocalGet(dx));
     e.emit(I::Call(ctx.pure_fn_indices[quote_fn]));
+    emit_propagate_pure_err(ctx, e, scope, Type::U64);
     e.emit(I::LocalTee(out));
     e.emit(I::LocalGet(y));
     e.emit(I::I64GeU);
@@ -1793,6 +1878,8 @@ fn emit_pool_swap(
     e.emit(I::I32Const(1));
     e.emit(I::I32Add);
     e.emit(I::LocalSet(scope.out_count));
+    e.emit(I::I32Const(1));
+    e.emit(I::LocalSet(scope.pool_consumed));
 
     e.emit(I::LocalGet(out));
     Ok(())
@@ -1807,10 +1894,13 @@ fn emit_execute(ctx: &CodegenCtx, opcode_fns: &[&FnDef]) -> Function {
     let op = e.alloc_local(ValType::I32);
     let scan = e.alloc_local(ValType::I32);
 
-    // Clear full reply buffer [256..1024).
+    // Clear pure-helper error slot and full reply buffer before each call.
+    e.emit(I::I32Const(PURE_ERR_PTR as i32));
+    e.emit(I::I32Const(0));
+    e.emit(I::I32Store(mem(0, 2)));
     e.emit(I::I32Const(REPLY_PTR as i32));
     e.emit(I::I32Const(0));
-    e.emit(I::I32Const(REPLY_CLEAR_LEN as i32));
+    e.emit(I::I32Const(ctx.reply_len as i32));
     e.emit(I::MemoryFill(0));
 
     // Request and validate context length: multiple of 16, in [112, MAX_CTX_LEN].

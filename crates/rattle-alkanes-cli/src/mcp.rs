@@ -105,6 +105,16 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "audit_rattle",
+            "description": "Check deterministic compilation, WASM policy, Z3 proofs and embedded VM behavior, and list external mainnet gates.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "source": { "type": "string" } },
+                "required": ["source"],
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "simulate_alkane",
             "description": "Execute a sequence of Alkanes calls in the embedded pure-Rust wasmi VM against either .rt source or base64 WASM.",
             "inputSchema": {
@@ -118,6 +128,7 @@ fn tool_definitions() -> Value {
                             "type": "object",
                             "properties": {
                                 "inputs": { "type": "array", "items": { "type": "string" } },
+                                "height": { "type": "string", "description": "Unsigned u64 block height in decimal, default 880000" },
                                 "incoming_alkanes": {
                                     "type": "array",
                                     "items": {
@@ -224,6 +235,7 @@ fn dispatch_tool(name: &str, args: &Value) -> Result<Value, String> {
                 "sha256": out.sha256,
                 "wasm_base64": BASE64.encode(&out.wasm),
                 "abi": out.abi,
+                "audit": out.audit,
                 "obligations": out.obligations,
                 "smt2": out.smt2,
                 "client_ts": out.client_ts
@@ -237,6 +249,14 @@ fn dispatch_tool(name: &str, args: &Value) -> Result<Value, String> {
             let out = compile(source).map_err(|e| e.to_string())?;
             let report = run_z3_on_smt(&out.smt2, &out.obligations)?;
             Ok(serde_json::to_value(report).map_err(|e| e.to_string())?)
+        }
+        "audit_rattle" => {
+            let source = args
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or("missing required string `source`")?;
+            let report = crate::readiness::audit_source(source)?;
+            serde_json::to_value(report).map_err(|e| e.to_string())
         }
         "simulate_alkane" => {
             let wasm = if let Some(src) = args.get("source").and_then(|v| v.as_str()) {
@@ -293,10 +313,18 @@ fn dispatch_tool(name: &str, args: &Value) -> Result<Value, String> {
                         });
                     }
                 }
+                let height = match call.get("height") {
+                    Some(value) => value
+                        .as_str()
+                        .ok_or("height must be a decimal string")?
+                        .parse::<u64>()
+                        .map_err(|e| format!("invalid height: {e}"))?,
+                    None => CallRequest::default().height,
+                };
                 let res = vm.execute(CallRequest {
                     inputs,
                     incoming_alkanes: incoming,
-                    height: 880_000,
+                    height,
                 })?;
                 results.push(res);
             }

@@ -1,15 +1,31 @@
 //! Static type checker, storage validator, and purity checker for Rattle Alkanes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 
 #[derive(Debug, Clone)]
 pub struct CheckedContract {
     pub contract: Contract,
+    pub(crate) info: CheckedInfo,
     pub storage_by_name: HashMap<String, StorageField>,
     pub consts_by_name: HashMap<String, u64>,
     pub fn_sigs: HashMap<String, (Vec<Type>, Type, bool)>, // (params, ret, is_pure_helper)
+}
+
+/// Types at the distinct source offsets of let bindings and if expressions.
+/// Keep these decisions shared by the SMT and Wasm backends.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CheckedInfo {
+    pub types: HashMap<usize, Type>,
+    pub uses_height: bool,
+    pub errors: BTreeSet<String>,
+    pub handlers_with_proofs: HashSet<String>,
+}
+
+struct FunctionContext<'a> {
+    func: &'a FnDef,
+    info: &'a mut CheckedInfo,
 }
 
 pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
@@ -48,6 +64,12 @@ pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
     let mut fn_sigs = HashMap::new();
     let mut opcodes = HashSet::new();
     for func in &contract.functions {
+        if func.name == "block_height" {
+            return Err(Diagnostic::new(
+                func.span,
+                "`block_height` is a reserved intrinsic",
+            ));
+        }
         if let Some(op) = func.opcode {
             if !opcodes.insert(op) {
                 return Err(Diagnostic::new(
@@ -59,6 +81,23 @@ pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
                 return Err(Diagnostic::new(
                     func.span,
                     format!("opcode handler `{}` must be `pub fn`", func.name),
+                ));
+            }
+            let inc = func.incoming.unwrap_or(0);
+            if inc > 16 {
+                return Err(Diagnostic::new(
+                    func.span,
+                    format!("`#[incoming({inc})]` exceeds maximum of 16 incoming transfers"),
+                ));
+            }
+            let min_ctx = 112usize + inc as usize * 48 + func.params.len() * 16;
+            if min_ctx > 4096 {
+                return Err(Diagnostic::new(
+                    func.span,
+                    format!(
+                        "opcode `{}` requires {min_ctx} context bytes, exceeding the 4096-byte context limit",
+                        func.name
+                    ),
                 ));
             }
             for (pname, pty, pspan) in &func.params {
@@ -80,15 +119,28 @@ pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
         }
 
         let is_pure = func.opcode.is_none();
-        if is_pure && func.ret != Type::U64 && func.ret != Type::Bool {
-            return Err(Diagnostic::new(
-                func.span,
-                format!(
-                    "pure helper `{}` must return `u64` or `bool`, found `{}`",
-                    func.name,
-                    func.ret.rt_name()
-                ),
-            ));
+        if is_pure {
+            for (pname, pty, pspan) in &func.params {
+                if *pty != Type::U64 && *pty != Type::Bool {
+                    return Err(Diagnostic::new(
+                        *pspan,
+                        format!(
+                            "pure helper parameter `{pname}` must have type `u64` or `bool`, found `{}`",
+                            pty.rt_name()
+                        ),
+                    ));
+                }
+            }
+            if func.ret != Type::U64 && func.ret != Type::Bool {
+                return Err(Diagnostic::new(
+                    func.span,
+                    format!(
+                        "pure helper `{}` must return `u64` or `bool`, found `{}`",
+                        func.name,
+                        func.ret.rt_name()
+                    ),
+                ));
+            }
         }
 
         let param_types: Vec<Type> = func.params.iter().map(|(_, t, _)| *t).collect();
@@ -110,21 +162,30 @@ pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
         ));
     }
 
-    let checked = CheckedContract {
+    let mut checked = CheckedContract {
         contract,
+        info: CheckedInfo::default(),
         storage_by_name,
         consts_by_name,
         fn_sigs,
     };
 
+    let mut info = CheckedInfo::default();
     for func in &checked.contract.functions {
-        check_function(&checked, func)?;
+        check_function(&checked, func, &mut info)?;
     }
+    check_pure_cycles(&checked)?;
+    checked.info = info;
 
     Ok(checked)
 }
 
-fn check_function(ctx: &CheckedContract, func: &FnDef) -> Result<(), Diagnostic> {
+fn check_function(
+    ctx: &CheckedContract,
+    func: &FnDef,
+    info: &mut CheckedInfo,
+) -> Result<(), Diagnostic> {
+    let state = &mut FunctionContext { func, info };
     let mut env: HashMap<String, Type> = HashMap::new();
     for name in ctx.consts_by_name.keys() {
         env.insert(name.clone(), Type::U64);
@@ -145,8 +206,11 @@ fn check_function(ctx: &CheckedContract, func: &FnDef) -> Result<(), Diagnostic>
             spec_env.insert(field.name.clone(), Type::U64);
         }
     }
+    if func.opcode.is_some() && !func.requires.is_empty() {
+        state.info.errors.insert("precondition failed".to_string());
+    }
     for req in &func.requires {
-        let ty = check_expr(ctx, req, &spec_env, Type::Bool, true)?;
+        let ty = check_expr(ctx, req, &spec_env, state, true)?;
         if ty != Type::Bool {
             return Err(Diagnostic::new(
                 req.span(),
@@ -159,7 +223,7 @@ fn check_function(ctx: &CheckedContract, func: &FnDef) -> Result<(), Diagnostic>
         ensures_env.insert("result".into(), func.ret);
     }
     for ens in &func.ensures {
-        let ty = check_expr(ctx, ens, &ensures_env, Type::Bool, true)?;
+        let ty = check_expr(ctx, ens, &ensures_env, state, true)?;
         if ty != Type::Bool {
             return Err(Diagnostic::new(
                 ens.span(),
@@ -169,7 +233,7 @@ fn check_function(ctx: &CheckedContract, func: &FnDef) -> Result<(), Diagnostic>
     }
 
     let is_pure = func.opcode.is_none();
-    let body_ty = check_block(ctx, &func.body, &mut env, func.ret, is_pure)?;
+    let body_ty = check_block(ctx, &func.body, &env, state, is_pure)?;
     if body_ty != func.ret {
         return Err(Diagnostic::new(
             func.body.span,
@@ -187,16 +251,16 @@ fn check_function(ctx: &CheckedContract, func: &FnDef) -> Result<(), Diagnostic>
 fn check_block(
     ctx: &CheckedContract,
     block: &Block,
-    env: &mut HashMap<String, Type>,
-    fn_ret: Type,
+    env: &HashMap<String, Type>,
+    state: &mut FunctionContext<'_>,
     is_pure: bool,
 ) -> Result<Type, Diagnostic> {
     let mut local_env = env.clone();
     let mut returned = false;
     for stmt in &block.stmts {
         match stmt {
-            Stmt::Let { name, value, .. } => {
-                let ty = check_expr(ctx, value, &local_env, fn_ret, is_pure)?;
+            Stmt::Let { name, value, span } => {
+                let ty = check_expr(ctx, value, &local_env, state, is_pure)?;
                 if ty == Type::Void || ty == Type::Bytes {
                     return Err(Diagnostic::new(
                         value.span(),
@@ -206,16 +270,22 @@ fn check_block(
                         ),
                     ));
                 }
+                state.info.types.insert(span.offset, ty);
                 local_env.insert(name.clone(), ty);
             }
-            Stmt::Require { cond, span, .. } => {
+            Stmt::Require {
+                cond,
+                span,
+                message,
+            } => {
+                state.info.errors.insert(message.clone());
                 if is_pure {
                     return Err(Diagnostic::new(
                         *span,
                         "`require!` is only allowed inside `#[opcode]` entry points",
                     ));
                 }
-                let ty = check_expr(ctx, cond, &local_env, fn_ret, false)?;
+                let ty = check_expr(ctx, cond, &local_env, state, false)?;
                 if ty != Type::Bool {
                     return Err(Diagnostic::new(
                         cond.span(),
@@ -224,7 +294,13 @@ fn check_block(
                 }
             }
             Stmt::Prove { cond, .. } => {
-                let ty = check_expr(ctx, cond, &local_env, fn_ret, true)?;
+                if state.func.opcode.is_some() {
+                    state
+                        .info
+                        .handlers_with_proofs
+                        .insert(state.func.name.clone());
+                }
+                let ty = check_expr(ctx, cond, &local_env, state, true)?;
                 if ty != Type::Bool {
                     return Err(Diagnostic::new(
                         cond.span(),
@@ -254,7 +330,7 @@ fn check_block(
                         ),
                     ));
                 }
-                let vty = check_expr(ctx, value, &local_env, fn_ret, false)?;
+                let vty = check_expr(ctx, value, &local_env, state, false)?;
                 if vty != Type::U64 {
                     return Err(Diagnostic::new(
                         value.span(),
@@ -269,7 +345,7 @@ fn check_block(
                         "`transfer_self` is forbidden inside pure helper functions",
                     ));
                 }
-                let aty = check_expr(ctx, amount, &local_env, fn_ret, false)?;
+                let aty = check_expr(ctx, amount, &local_env, state, false)?;
                 if aty != Type::U64 {
                     return Err(Diagnostic::new(
                         amount.span(),
@@ -279,15 +355,15 @@ fn check_block(
             }
             Stmt::Return { value, span } => {
                 let actual = match value {
-                    Some(expr) => check_expr(ctx, expr, &local_env, fn_ret, is_pure)?,
+                    Some(expr) => check_expr(ctx, expr, &local_env, state, is_pure)?,
                     None => Type::Void,
                 };
-                if actual != fn_ret {
+                if actual != state.func.ret {
                     return Err(Diagnostic::new(
                         *span,
                         format!(
                             "return type mismatch: expected `{}`, found `{}`",
-                            fn_ret.rt_name(),
+                            state.func.ret.rt_name(),
                             actual.rt_name()
                         ),
                     ));
@@ -295,15 +371,15 @@ fn check_block(
                 returned = true;
             }
             Stmt::Expr { expr, .. } => {
-                let _ = check_expr(ctx, expr, &local_env, fn_ret, is_pure)?;
+                let _ = check_expr(ctx, expr, &local_env, state, is_pure)?;
             }
         }
     }
 
     if let Some(tail) = &block.tail {
-        check_expr(ctx, tail, &local_env, fn_ret, is_pure)
+        check_expr(ctx, tail, &local_env, state, is_pure)
     } else if returned {
-        Ok(fn_ret)
+        Ok(state.func.ret)
     } else {
         Ok(Type::Void)
     }
@@ -313,7 +389,7 @@ fn check_expr(
     ctx: &CheckedContract,
     expr: &Expr,
     env: &HashMap<String, Type>,
-    fn_ret: Type,
+    state: &mut FunctionContext<'_>,
     is_pure: bool,
 ) -> Result<Type, Diagnostic> {
     match expr {
@@ -327,15 +403,15 @@ fn check_expr(
             expr,
             span,
         } => {
-            let ty = check_expr(ctx, expr, env, fn_ret, is_pure)?;
+            let ty = check_expr(ctx, expr, env, state, is_pure)?;
             if ty != Type::Bool {
                 return Err(Diagnostic::new(*span, "`!` requires a `bool` operand"));
             }
             Ok(Type::Bool)
         }
         Expr::Binary { op, lhs, rhs, span } => {
-            let lt = check_expr(ctx, lhs, env, fn_ret, is_pure)?;
-            let rt = check_expr(ctx, rhs, env, fn_ret, is_pure)?;
+            let lt = check_expr(ctx, lhs, env, state, is_pure)?;
+            let rt = check_expr(ctx, rhs, env, state, is_pure)?;
             match op {
                 BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                     if lt != Type::U64 || rt != Type::U64 {
@@ -381,41 +457,43 @@ fn check_expr(
             else_branch,
             span,
         } => {
-            let ct = check_expr(ctx, cond, env, fn_ret, is_pure)?;
+            let ct = check_expr(ctx, cond, env, state, is_pure)?;
             if ct != Type::Bool {
                 return Err(Diagnostic::new(
                     cond.span(),
                     "`if` condition must be `bool`",
                 ));
             }
-            let mut env_copy = env.clone();
-            let then_ty = check_block(ctx, then_branch, &mut env_copy, fn_ret, is_pure)?;
-            match else_branch {
-                Some(eb) => {
-                    let mut env_copy2 = env.clone();
-                    let else_ty = check_block(ctx, eb, &mut env_copy2, fn_ret, is_pure)?;
-                    if then_ty != else_ty {
-                        return Err(Diagnostic::new(
-                            *span,
-                            format!(
-                                "`if` branches return different types: `{}` vs `{}`",
-                                then_ty.rt_name(),
-                                else_ty.rt_name()
-                            ),
-                        ));
-                    }
-                    Ok(then_ty)
-                }
-                None => {
-                    if then_ty != Type::Void {
-                        return Err(Diagnostic::new(
-                            *span,
-                            "`if` without `else` must evaluate to `()`",
-                        ));
-                    }
-                    Ok(Type::Void)
-                }
-            }
+            let then_ty = check_block(ctx, then_branch, env, state, is_pure)?;
+            let else_ty = match else_branch {
+                Some(eb) => check_block(ctx, eb, env, state, is_pure)?,
+                None => Type::Void,
+            };
+            // A direct return exits the function and contributes no value to
+            // the enclosing expression. Only fall-through paths must agree.
+            let exits =
+                |block: &Block| block.stmts.iter().any(|s| matches!(s, Stmt::Return { .. }));
+            let ty = if then_ty == else_ty || else_branch.as_ref().is_some_and(exits) {
+                then_ty
+            } else if exits(then_branch) {
+                else_ty
+            } else if else_branch.is_none() {
+                return Err(Diagnostic::new(
+                    *span,
+                    "`if` without `else` must evaluate to `()`",
+                ));
+            } else {
+                return Err(Diagnostic::new(
+                    *span,
+                    format!(
+                        "`if` branches return different types: `{}` vs `{}`",
+                        then_ty.rt_name(),
+                        else_ty.rt_name()
+                    ),
+                ));
+            };
+            state.info.types.insert(span.offset, ty);
+            Ok(ty)
         }
         Expr::Call { name, args, span } => {
             let Some((params, ret, target_is_pure)) = ctx.fn_sigs.get(name) else {
@@ -438,7 +516,7 @@ fn check_expr(
                 ));
             }
             for (arg, expected) in args.iter().zip(params.iter()) {
-                let got = check_expr(ctx, arg, env, fn_ret, is_pure)?;
+                let got = check_expr(ctx, arg, env, state, is_pure)?;
                 if got != *expected {
                     return Err(Diagnostic::new(
                         arg.span(),
@@ -451,6 +529,16 @@ fn check_expr(
                 }
             }
             Ok(*ret)
+        }
+        Expr::BlockHeight(span) => {
+            state.info.uses_height |= !is_pure;
+            if state.func.opcode.is_none() {
+                return Err(Diagnostic::new(
+                    *span,
+                    "`block_height()` is only allowed in opcode handlers, not pure helpers",
+                ));
+            }
+            Ok(Type::U64)
         }
         Expr::StorageGet { field, span } => {
             if is_pure {
@@ -494,7 +582,7 @@ fn check_expr(
             span,
         } => {
             require_pool_field(ctx, field, *span, is_pure)?;
-            if check_expr(ctx, max_reserve, env, fn_ret, false)? != Type::U64 {
+            if check_expr(ctx, max_reserve, env, state, false)? != Type::U64 {
                 return Err(Diagnostic::new(
                     max_reserve.span(),
                     "max_reserve must be `u64`",
@@ -514,10 +602,10 @@ fn check_expr(
             span,
         } => {
             require_pool_field(ctx, field, *span, is_pure)?;
-            if check_expr(ctx, min_out, env, fn_ret, false)? != Type::U64 {
+            if check_expr(ctx, min_out, env, state, false)? != Type::U64 {
                 return Err(Diagnostic::new(min_out.span(), "min_out must be `u64`"));
             }
-            if check_expr(ctx, max_reserve, env, fn_ret, false)? != Type::U64 {
+            if check_expr(ctx, max_reserve, env, state, false)? != Type::U64 {
                 return Err(Diagnostic::new(
                     max_reserve.span(),
                     "max_reserve must be `u64`",
@@ -535,13 +623,13 @@ fn check_expr(
             span,
         } => {
             require_pool_field(ctx, field, *span, is_pure)?;
-            if check_expr(ctx, dir, env, fn_ret, false)? != Type::U64 {
+            if check_expr(ctx, dir, env, state, false)? != Type::U64 {
                 return Err(Diagnostic::new(dir.span(), "direction must be `u64`"));
             }
-            if check_expr(ctx, amount_in, env, fn_ret, false)? != Type::U64 {
+            if check_expr(ctx, amount_in, env, state, false)? != Type::U64 {
                 return Err(Diagnostic::new(amount_in.span(), "amount_in must be `u64`"));
             }
-            if check_expr(ctx, max_reserve, env, fn_ret, false)? != Type::U64 {
+            if check_expr(ctx, max_reserve, env, state, false)? != Type::U64 {
                 return Err(Diagnostic::new(
                     max_reserve.span(),
                     "max_reserve must be `u64`",
@@ -595,6 +683,108 @@ fn require_quote_fn(ctx: &CheckedContract, name: &str, span: Span) -> Result<(),
             span,
             format!("quote function `{name}` must be a pure `fn(u64, u64, u64) -> u64`"),
         ));
+    }
+    Ok(())
+}
+
+fn collect_calls_in_block(block: &Block, out: &mut Vec<(String, Span)>) {
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::StorageSet { value, .. }
+            | Stmt::Expr { expr: value, .. } => collect_calls_in_expr(value, out),
+            Stmt::Require { cond, .. } | Stmt::Prove { cond, .. } => {
+                collect_calls_in_expr(cond, out);
+            }
+            Stmt::TransferSelf { amount, .. } => collect_calls_in_expr(amount, out),
+            Stmt::Return { value: Some(v), .. } => collect_calls_in_expr(v, out),
+            Stmt::Return { value: None, .. } => {}
+        }
+    }
+    if let Some(tail) = &block.tail {
+        collect_calls_in_expr(tail, out);
+    }
+}
+
+fn collect_calls_in_expr(expr: &Expr, out: &mut Vec<(String, Span)>) {
+    match expr {
+        Expr::Unary { expr, .. } => collect_calls_in_expr(expr, out),
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_calls_in_expr(lhs, out);
+            collect_calls_in_expr(rhs, out);
+        }
+        Expr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            collect_calls_in_expr(cond, out);
+            collect_calls_in_block(then_branch, out);
+            if let Some(eb) = else_branch {
+                collect_calls_in_block(eb, out);
+            }
+        }
+        Expr::Call { name, args, span } => {
+            out.push((name.clone(), *span));
+            for a in args {
+                collect_calls_in_expr(a, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn check_pure_cycles(ctx: &CheckedContract) -> Result<(), Diagnostic> {
+    let mut graph: HashMap<&str, Vec<(String, Span)>> = HashMap::new();
+    for f in &ctx.contract.functions {
+        if f.opcode.is_none() {
+            let mut calls = Vec::new();
+            for req in &f.requires {
+                collect_calls_in_expr(req, &mut calls);
+            }
+            for ens in &f.ensures {
+                collect_calls_in_expr(ens, &mut calls);
+            }
+            collect_calls_in_block(&f.body, &mut calls);
+            graph.insert(f.name.as_str(), calls);
+        }
+    }
+
+    // 0 = unvisited, 1 = active stack, 2 = done
+    let mut state: HashMap<&str, u8> = HashMap::new();
+    fn dfs<'a>(
+        node: &'a str,
+        graph: &'a HashMap<&'a str, Vec<(String, Span)>>,
+        state: &mut HashMap<&'a str, u8>,
+    ) -> Result<(), Diagnostic> {
+        state.insert(node, 1);
+        if let Some(edges) = graph.get(node) {
+            for (callee, span) in edges {
+                if let Some((&next, _)) = graph.get_key_value(callee.as_str()) {
+                    match state.get(next).copied().unwrap_or(0) {
+                        1 => {
+                            return Err(Diagnostic::new(
+                                *span,
+                                format!(
+                                    "recursive or cyclic pure helper call `{node}` -> `{next}` is forbidden"
+                                ),
+                            ));
+                        }
+                        0 => dfs(next, graph, state)?,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        state.insert(node, 2);
+        Ok(())
+    }
+
+    for &node in graph.keys() {
+        if state.get(node).copied().unwrap_or(0) == 0 {
+            dfs(node, &graph, &mut state)?;
+        }
     }
     Ok(())
 }

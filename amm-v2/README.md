@@ -27,8 +27,8 @@ node amm-v2/tests/host.cjs
 The build embeds [the ABI](contract/alkane.json) in [the hand-written WAT](contract/amm_v2.wat),
 assembles it with wat2wasm, runs wasm-opt with `--enable-bulk-memory -Oz`,
 validates the result and creates the gzip archive and checksums.
-The generated [WASM](dist/amm_v2.wasm) is 3,620 bytes and its [gzip archive](dist/amm_v2.wasm.gz)
-is 1,906 bytes with the local tool versions. The module uses one fixed 64 KiB page.
+The generated [WASM](dist/amm_v2.wasm) is 3,619 bytes and its [gzip archive](dist/amm_v2.wasm.gz)
+is 1,906 bytes with the local tool versions. The module declares one initial 64 KiB page with no guest `memory.grow` and allows host-side growth to 512 pages as required by the pinned Alkanes runtime.
 
 ## Interface
 

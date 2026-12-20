@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rattle Alkanes · Contract explorer</title>
+  <title>Rattle Alkanes · Bitcoin contract explorer</title>
+  <meta name="description" content="Write Bitcoin Alkanes contracts in Rattle, check invariants with Z3 and run WebAssembly in your browser. For test assets only.">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -25,15 +26,19 @@
   </div>
 </header>
 <main class="wrap">
-  <p id="loading" role="status">Loading local contracts…</p>
+  <p id="loading" role="status">Loading contract builds…</p>
   <noscript>Enable JavaScript to run the WebAssembly playground.</noscript>
 
   <section id="explore" hidden>
     <div class="intro">
       <div>
         <div class="eyebrow">Bitcoin / Alkanes</div>
-        <h1>Contract explorer<span>.</span></h1>
-        <p>Inspect Rattle proofs, run WebAssembly and compare compiled bytes.</p>
+        <h1>Build Bitcoin contracts<span>.</span></h1>
+        <p>Write rules in Rattle, check the math with Z3 and run the compiled contract in your browser. Use test assets only.</p>
+        <div class="row actions">
+          <a class="button primary" href="#compile">Open compiler studio &nbsp; →</a>
+          <a class="button" href="#verify">Verify bytecode</a>
+        </div>
       </div>
       <svg class="sketch" viewBox="0 0 340 135" aria-hidden="true">
         <defs>
@@ -58,8 +63,47 @@
         </g>
       </svg>
     </div>
-    <div class="row heading"><h2>Local contracts</h2><span id="count" class="tag"></span></div>
+    <ol class="pipeline panel" aria-label="From Rattle source to verified bytes">
+      <li><span>01</span><div><b>Write .rt invariants</b><p>Set rules for every valid call.</p></div></li>
+      <li><span>02</span><div><b>Prove math with Z3</b><p>Look for inputs that break a rule.</p></div></li>
+      <li><span>03</span><div><b>Compile to Alkanes WASM</b><p>Verify byte-for-byte. AMM starter ~1.4 KB gzip.</p></div></li>
+    </ol>
+    <div class="spread heading">
+      <div class="row"><h2>Reference contracts</h2><span id="count" class="tag"></span></div>
+      <button class="link" id="showGates">Mainnet readiness &nbsp; ↓</button>
+    </div>
     <div id="cards" class="grid"></div>
+    <section class="panel space readiness" id="readiness" tabindex="-1" aria-labelledby="readinessHeading">
+      <div class="spread">
+        <h2 id="readinessHeading">Mainnet Readiness Gates</h2>
+        <span class="badge caution">Not ready for mainnet</span>
+      </div>
+      <p class="host-warning"><b>Check the target host.</b> Shipped contracts and compiler outputs now permit 512 pages of host-side memory growth (while forbidding guest <code>memory.grow</code>), but you must still verify the exact mainnet indexer binary and replay before funding.</p>
+      <div class="gate-columns">
+        <section>
+          <h3>Checks available today</h3>
+          <ul>
+            <li><b>Z3 mathematical invariants</b><p>Models cover supply, swaps and liquidity. Only the first AMM has a recorded proof of its compiled quote arithmetic.</p></li>
+            <li><b>Deterministic builds</b><p>Rebuilding a starter with the same compiler reproduces its WASM bytes. Reference files have separate SHA-256 manifests.</p></li>
+            <li><b>Static WASM checks</b><p>Local checks cover module structure, host imports and memory limits. They cannot guarantee correct runtime behavior.</p></li>
+            <li><b>Host tests and regtest replay</b><p>All three have host tests. RT21 and the first AMM also passed Bitcoin block replays. AMM v2 still needs a replay.</p></li>
+          </ul>
+        </section>
+        <section>
+          <h3>Required before launch</h3>
+          <ul>
+            <li><b>Independent third-party audit</b><p>Review the compiler, adapters, contract logic and economic risks. Resolve findings and retest.</p></li>
+            <li><b>Signet and indexer pin verification</b><p>Rehearse on signet and pin the target mainnet indexer version and hash. Verify contract IDs, custody and balances.</p></li>
+            <li><b>Hardware-wallet PSBT launch</b><p>Rehearse signing the funding transaction on hardware. Verify fees, outputs and recovery of the reveal before broadcasting.</p></li>
+            <li><b>Small-value launch review</b><p>Start with a limited amount only after approval. Confirm indexed bytes, ID and balances before increasing exposure.</p></li>
+          </ul>
+        </section>
+      </div>
+      <div class="model-check">
+        <button id="runModels">Check all models with Z3</button>
+        <p id="modelSummary" class="small" role="status">Run the three reference models. This updates the contract cards above.</p>
+      </div>
+    </section>
     <section class="panel estimator">
       <div class="spread">
         <h2>Deploy cost estimator</h2>
@@ -74,7 +118,7 @@
         <div class="bars">
           <div class="spread"><span>Rattle Alkanes <small id="rattleSize"></small></span><strong id="rattleCost"></strong></div>
           <meter id="rattleBar" min="0" max="100" aria-label="Relative deployment cost"></meter>
-          <div class="spread"><span>Standard Rust SDK <small>19.2 KB</small></span><strong id="rustCost"></strong></div>
+          <div class="spread"><span>Rust SDK baseline <small>19.2 KB</small></span><strong id="rustCost"></strong></div>
           <meter id="rustBar" min="0" max="100" value="100" aria-label="Rust baseline"></meter>
         </div>
       </div>
@@ -83,15 +127,19 @@
   </section>
 
   <section id="playground" hidden>
-    <div class="intro"><div><h1>Playground<span>.</span></h1><p>Run a local contract in your browser. Reset clears simulation state.</p></div>
+    <div class="intro"><div><h1>Playground<span>.</span></h1><p>Check the math model and run the reference WASM separately. Reset clears local storage for this simulation.</p></div>
       <select id="playBuild" aria-label="Playground contract"></select>
     </div>
     <div class="split">
       <section class="panel editor">
+        <div class="spread"><h2>Model proofs</h2><button id="prove" class="primary">Run Z3 Proofs</button></div>
+        <p id="proofGuide" class="small"></p>
+        <p class="proof-key small"><code>unsat</code> means no input breaks the rule under the model’s assumptions. Negative controls deliberately use bad rules, so we expect <code>sat</code> when Z3 finds an example that breaks them.</p>
+        <p id="proofSummary" class="small" role="status"></p>
+        <div id="claims"></div>
+        <div class="line"></div>
         <div class="tabs" id="tabs" aria-label="Contract files"></div>
         <pre id="source" tabindex="0"></pre>
-        <div class="spread actions"><button id="prove" class="primary">Run Z3 Proofs</button><span id="proofSummary" class="small" role="status"></span></div>
-        <div id="claims"></div>
         <details><summary>Recorded verification logs</summary><pre id="logs"></pre></details>
       </section>
       <section class="panel simulator">
@@ -134,61 +182,109 @@
   <section id="compile" hidden>
     <div class="intro">
       <div>
-        <div class="eyebrow">Pure-Rust Browser Compiler</div>
-        <h1>Compile .rt<span>.</span></h1>
-        <p>Edit Rattle Alkanes source, compile directly to Alkanes WASM in your browser, prove with Z3, and execute live.</p>
+        <h1>Compiler studio<span>.</span></h1>
+        <p>Build and simulate in your browser. Z3 checks generated formulas on the server.</p>
       </div>
-      <select id="compileTemplate" aria-label="Starter template"></select>
+      <span class="tag" id="compilerTag">Loading compiler…</span>
     </div>
-    <div class="split">
-      <section class="panel">
-        <div class="spread">
-          <h2>Source · main.rt</h2>
-          <span class="tag" id="compilerTag">WASM compiler</span>
-        </div>
-        <textarea id="rtEditor" class="code-editor space" rows="22" spellcheck="false" aria-label="Rattle Alkanes source"></textarea>
-        <div class="row actions">
-          <button id="compileRun" class="primary">Compile in Browser</button>
-          <button id="compileFmt">Format</button>
-          <button id="compileProve" disabled>Run Z3 Proofs</button>
-          <button id="compileDownload" disabled>Download .wasm</button>
-        </div>
-        <p id="compileStatus" class="small space" role="status"></p>
-        <div id="compileClaims"></div>
-      </section>
-      <section class="panel simulator">
-        <div class="spread">
-          <h2>Compiled output</h2>
-          <span id="compileMetrics" class="tag">Not compiled</span>
-        </div>
-        <div class="tabs space" id="compileTabs" aria-label="Compiled artifacts"></div>
-        <pre id="compileOutput"></pre>
-        <div class="line"></div>
-        <div class="spread">
-          <h2>Live WASM simulator</h2>
-          <button id="compileReset" disabled>Reset</button>
-        </div>
-        <p id="compileVmStatus" class="small" role="status">Compile a contract to execute its bytecode directly in the browser.</p>
-        <div id="compileCallBox" hidden>
-          <label class="block" for="compileMethod">Opcode method</label>
-          <select id="compileMethod"></select>
-          <div id="compileParams" class="fields space"></div>
-          <label class="block" for="compileIncoming">Incoming alkanes (optional, one per line: <code>block:tx:amount</code>)</label>
-          <textarea id="compileIncoming" rows="2" spellcheck="false" placeholder="2:1:20000000"></textarea>
-          <button id="compileExec" class="primary wide">Execute on Compiled WASM</button>
-        </div>
-        <p id="compileReceipt" role="status"></p>
-        <details open><summary>Live Storage</summary><pre id="compileStorage"></pre></details>
-      </section>
+    <section class="panel studio-head" aria-label="Starter template">
+      <div class="starter">
+        <label for="compileTemplate">Starter template</label>
+        <select id="compileTemplate" aria-describedby="templateDescription" disabled></select>
+        <p id="templateDescription" class="small"></p>
+        <button id="resetTemplate" disabled>Reset Template</button>
+      </div>
+    </section>
+    <div class="split space studio">
+      <div class="source-stack">
+        <section class="panel workbench">
+          <div class="spread">
+            <h2>Source <code>main.rt</code></h2>
+            <button id="compileFmt" class="link" disabled>Format</button>
+          </div>
+          <div class="row actions">
+            <button id="compileRun" class="primary" disabled>Compile in Browser</button>
+            <button id="compileProve" disabled>Run Z3 Proofs</button>
+            <button id="breakInvariant" class="break" disabled>Break Invariant (Test Z3)</button>
+          </div>
+          <p id="invariantEdit" class="small"></p>
+          <p id="compileStatus" class="small" role="status"></p>
+          <button id="viewClaims" class="link" hidden>View proof results ↓</button>
+          <div class="code-frame">
+            <pre id="lineNumbers" aria-hidden="true"></pre>
+            <pre id="highlight" aria-hidden="true"></pre>
+            <textarea id="rtEditor" class="code-editor" rows="19" spellcheck="false" autocapitalize="off" wrap="off" aria-label="Rattle Alkanes source" disabled></textarea>
+          </div>
+          <div id="compileClaims" tabindex="-1"></div>
+        </section>
+        <section class="panel output-files">
+          <div class="spread">
+            <h2>Compiled output</h2>
+            <span id="compileMetrics" class="tag">Not compiled</span>
+          </div>
+          <div class="tabs space" id="compileTabs" aria-label="Compiled artifacts"></div>
+          <pre id="compileOutput" tabindex="0"></pre>
+          <button class="wide" id="compileDownload" disabled>Download .wasm</button>
+        </section>
+      </div>
+      <div class="outputs">
+        <section class="panel" id="compileSummary" hidden>
+          <div class="spread">
+            <h2>Live build</h2>
+            <span class="small">Static WASM audit <span id="compileAudit" class="badge"></span></span>
+          </div>
+          <dl class="artifacts">
+            <div><dt>Raw WASM</dt><dd id="compileSize"></dd></div>
+            <div><dt>Witness estimate</dt><dd id="compileWitness"></dd></div>
+            <div><dt>Reveal at 2 sat/vB</dt><dd id="compileCost"></dd></div>
+            <div><dt>Z3 claims</dt><dd id="compileClaimCount"></dd></div>
+          </dl>
+          <p class="small" id="compileEstimateNote"></p>
+          <div class="digest"><span>SHA-256</span><code id="compileHash"></code><button class="link" data-copy="compileHash" aria-label="Copy WASM SHA-256">Copy</button></div>
+          <details id="auditDetails" hidden><summary>Static checks for this build</summary><pre id="auditReport"></pre></details>
+          <p class="small build-note">This build needs its own tests, audit and indexer replay. Reference contract results apply only to those builds.</p>
+        </section>
+        <section class="panel simulator">
+          <div class="spread">
+            <h2>Live WASM simulator</h2>
+            <button id="compileReset" disabled>Reset</button>
+          </div>
+          <p id="compileVmStatus" class="small" role="status">Compile to run the resulting bytecode in your browser.</p>
+          <div id="compileCallBox" hidden>
+            <label class="block" for="compileMethod">Opcode method</label>
+            <select id="compileMethod"></select>
+            <div id="compileParams" class="fields"></div>
+            <label class="block" for="compileIncoming">Incoming alkanes <span class="small">· optional, one <code>block:tx:amount</code> per line</span></label>
+            <textarea id="compileIncoming" rows="2" spellcheck="false" placeholder="2:1:20000000"></textarea>
+            <button id="compileExec" class="primary wide">Execute on Compiled WASM</button>
+          </div>
+          <p id="compileReceipt" role="status"></p>
+          <dl id="compiledPool" hidden>
+            <div><dt>Asset A</dt><dd id="assetA"></dd></div>
+            <div><dt>Reserve A</dt><dd id="compiledReserveA"></dd></div>
+            <div><dt>Asset B</dt><dd id="assetB"></dd></div>
+            <div><dt>Reserve B</dt><dd id="compiledReserveB"></dd></div>
+            <div><dt>k = A × B</dt><dd id="compiledProduct"></dd></div>
+          </dl>
+          <div id="returnData" hidden><div class="spread"><h3>Raw return hex</h3><button class="link" data-copy="returnHex">Copy</button></div><pre id="returnHex"></pre></div>
+          <details><summary>Live storage</summary><pre id="compileStorage"></pre></details>
+        </section>
+      </div>
     </div>
+    <section class="panel space">
+      <div class="spread"><h2>Run this starter with the CLI</h2><button data-copy="compileCli">Copy</button></div>
+      <pre id="compileCli"></pre>
+      <p class="small">This creates a fresh project. To use your edits, replace <code>src/main.rt</code> before running <code>ra build</code>. Proofs require a local Z3 installation.</p>
+    </section>
   </section>
 
   <section id="verify" hidden>
-    <div class="intro"><div><h1>Bytecode verifier<span>.</span></h1><p>Compare raw WASM against a local build, byte for byte.</p></div>
+    <div class="intro"><div><h1>Bytecode verifier<span>.</span></h1><p>Compare raw WASM with a reference build, byte for byte. A match establishes identity. It cannot establish safety or confirm a deployment.</p></div>
       <select id="verifyBuild" aria-label="Reference contract"></select></div>
     <div class="split">
       <section class="panel">
         <h2>Candidate bytecode</h2>
+        <p class="small space">Verify sends the bytes to this site for comparison. Try the reference first, then change a byte to see where the files differ.</p>
         <label class="block" for="upload">Upload a .wasm file · 256 KiB maximum</label>
         <input type="file" accept=".wasm" id="upload">
         <div class="spread space"><label for="paste">Hex or base64</label><button class="link" id="sample">Load reference</button></div>
@@ -197,7 +293,7 @@
         <div id="match" role="status"></div>
       </section>
       <section class="panel">
-        <h2>Verification scorecard</h2>
+        <h2>Reference evidence</h2>
         <p class="small" id="refName"></p><code id="refHash"></code>
         <div id="evidence"></div>
         <details open><summary>Decoded __meta ABI</summary><pre id="abi">Verify a candidate to decode its metadata.</pre></details>
@@ -206,18 +302,38 @@
   </section>
 
   <section id="mcp" hidden>
-    <div class="intro"><div><h1>MCP server<span>.</span></h1><p>Connect an agent to the same local builds, proofs and simulator.</p></div></div>
+    <div class="intro"><div><h1>MCP server<span>.</span></h1><p>Give an AI agent access to contract tools over the Model Context Protocol. Choose hosted HTTP or run the Rust CLI locally.</p></div></div>
     <div class="grid setup">
-      <section class="panel"><div class="spread"><h2>Claude Code</h2><button data-copy="claude">Copy</button></div>
-        <p class="small">Streamable HTTP · Keep the server running</p><pre id="claude"></pre></section>
-      <section class="panel"><div class="spread"><h2>Codex</h2><button data-copy="codex">Copy</button></div>
-        <p class="small">stdio · Add to ~/.codex/config.toml</p><pre id="codex"></pre></section>
-      <section class="panel"><div class="spread"><h2>Rust CLI (ra)</h2><button data-copy="raInstall">Copy</button></div>
-        <p class="small">Installable pure-Rust binary + built-in stdio MCP</p><pre id="raInstall">cargo install --locked --path crates/rattle-alkanes-cli
-ra mcp</pre></section>
+      <section class="panel">
+        <div class="spread"><h2>Hosted HTTP</h2><button data-copy="hostedUrl">Copy</button></div>
+        <p class="small">Paste this URL into a client that supports Streamable HTTP. Requests and contract data go to the hosted service.</p>
+        <pre id="hostedUrl">https://rattle-alkanes.vercel.app/mcp</pre>
+        <div class="spread space"><h3>Claude Code</h3><button data-copy="claude">Copy</button></div>
+        <pre id="claude">claude mcp add --transport http rattle-alkanes https://rattle-alkanes.vercel.app/mcp</pre>
+        <details id="localHttp" hidden>
+          <summary>Use this local HTTP server</summary>
+          <p class="small">Keep the local web server running while Claude Code is connected.</p>
+          <pre id="localClaude"></pre><button class="link" data-copy="localClaude">Copy</button>
+        </details>
+      </section>
+      <section class="panel">
+        <div class="spread"><h2>Local Rust CLI</h2><button data-copy="raInstall">Copy</button></div>
+        <p class="small">Install the pure-Rust binary from the repository root. The local stdio server uses your installed Z3 for proofs.</p>
+        <pre id="raInstall">cargo install --locked --path crates/rattle-alkanes-cli
+ra mcp</pre>
+        <div class="spread space"><h3>Codex <code>~/.codex/config.toml</code></h3><button data-copy="codex">Copy</button></div>
+        <pre id="codex">[mcp_servers.rattle-alkanes]
+command = "ra"
+args = ["mcp"]</pre>
+        <details id="localNode" hidden>
+          <summary>Use the local Node server in Codex</summary>
+          <pre id="localCodex"></pre><button class="link" data-copy="localCodex">Copy</button>
+        </details>
+      </section>
     </div>
     <section class="panel space">
       <div class="spread"><h2>Tool reference</h2><span class="local">/mcp</span></div>
+      <p class="small space">These tools and the console below use this site’s HTTP server. The Rust CLI has its own tool list.</p>
       <div id="tools"></div>
     </section>
     <section class="panel space">

@@ -9,6 +9,7 @@ const files = new Map([
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/guides.mjs', ['guides.mjs', 'text/javascript; charset=utf-8']],
   ['/host.mjs', ['../mcp/host.mjs', 'text/javascript; charset=utf-8']],
   ['/compiler/rattle_alkanes_wasm.js', ['compiler/rattle_alkanes_wasm.js', 'text/javascript; charset=utf-8']],
   ['/compiler/rattle_alkanes_wasm_bg.wasm', ['compiler/rattle_alkanes_wasm_bg.wasm', 'application/wasm']],

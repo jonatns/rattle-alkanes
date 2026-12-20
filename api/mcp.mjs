@@ -6,7 +6,30 @@ const error = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, messa
 const uri = d => 'rattle://contracts/' + d.id;
 const isObject = o => o !== null && typeof o === 'object' && !Array.isArray(o);
 
+const hostedTools = tools.map(tool => {
+  if (tool.name !== 'verify_bytecode') return tool;
+  const props = { ...tool.inputSchema.properties };
+  delete props.target_path;
+  return {
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: props,
+      allOf: [
+        tool.inputSchema.allOf[0],
+        { oneOf: [{ required: ['target_base64'] }, { required: ['target_hex'] }] },
+      ],
+    },
+  };
+});
+
 async function dispatchTool(name, args = {}) {
+  if (!isObject(args)) throw Error('Tool arguments must be a JSON object');
+  const schema = hostedTools.find(t => t.name === name)?.inputSchema;
+  if (!schema) throw Error('Unknown tool');
+  if (Object.keys(args).some(k => !Object.hasOwn(schema.properties, k))) {
+    throw Error('Invalid tool arguments');
+  }
   switch (name) {
     case 'list_contracts': return { contracts: catalog() };
     case 'read_contract': return contract(args.contract, true);
@@ -37,9 +60,9 @@ async function handleRpc(request) {
     case 'ping':
       return success({});
     case 'tools/list':
-      return success({ tools });
+      return success({ tools: hostedTools });
     case 'tools/call': {
-      if (!tools.some(t => t.name === params.name)) return error(id, -32602, 'Unknown tool');
+      if (!hostedTools.some(t => t.name === params.name)) return error(id, -32602, 'Unknown tool');
       try {
         const value = await dispatchTool(params.name, params.arguments ?? {});
         return success({

@@ -1,6 +1,6 @@
 /**
  * Compile a Rattle Alkanes `.rt` contract directly in the browser.
- * Returns a JSON string with either `{ ok: true, wasm_base64, sha256, abi, smt2, client_ts, ... }`
+ * Returns a JSON string with either `{ ok: true, wasm_base64, sha256, audit, abi, smt2, client_ts, ... }`
  * or `{ ok: false, error: { line, col, message, suggestion } }`.
  * @param {string} source
  * @returns {string}

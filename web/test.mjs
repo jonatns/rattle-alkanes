@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { createHost, hex, word } from '../mcp/host.mjs';
+import { createHost, hex, u128, unhex, word } from '../mcp/host.mjs';
+import { auditStatus, breakInvariant, decodePool, deployEstimate, models, starters } from './guides.mjs';
 
 const server = spawn(process.execPath, [fileURLToPath(new URL('serve.mjs', import.meta.url)), '--port', '0'],
   { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -25,9 +26,30 @@ try {
     assert.equal(response.status, expected, JSON.stringify(body).slice(0, 400));
     return body;
   };
-  const html = await (await get('/')).text();
+  const index = await get('/');
+  const csp = index.headers.get('content-security-policy');
+  assert.match(csp, /^default-src 'self'; script-src 'self' 'wasm-unsafe-eval';/);
+  assert(!csp.includes("'unsafe-inline'") && !csp.includes("'unsafe-eval'"));
+  const html = await index.text();
   for (const id of ['explore', 'playground', 'compile', 'verify', 'mcp']) assert(html.includes('id="' + id + '"'));
-  for (const file of ['app.js', 'host.mjs', 'styles.css', 'compiler/rattle_alkanes_wasm.js']) assert((await (await get('/' + file)).text()).length > 500);
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(ids.length, new Set(ids).size, 'Duplicate DOM IDs');
+  for (const id of ['readiness', 'runModels', 'modelSummary', 'estimateBuild', 'rate', 'rattleCost', 'rustCost', 'compileTemplate', 'templateDescription',
+    'rtEditor', 'breakInvariant', 'resetTemplate', 'compileSize', 'compileWitness', 'compileCost', 'compileHash',
+    'compileAudit', 'compileClaimCount', 'compiledPool', 'assetA', 'assetB', 'compiledReserveA', 'compiledReserveB',
+    'compiledProduct', 'returnHex', 'compileCli', 'proofGuide', 'refHash', 'hostedUrl', 'raInstall']) assert(ids.includes(id), id);
+  for (const phrase of ['Write .rt invariants', 'Prove math with Z3', 'Verify byte-for-byte', 'Mainnet Readiness Gates',
+    'Not ready for mainnet', '512 pages', 'Independent third-party audit', 'Signet and indexer pin verification', 'Hardware-wallet PSBT',
+    'Break Invariant (Test Z3)', 'Reset Template', 'Negative controls', 'https://rattle-alkanes.vercel.app/mcp',
+    'cargo install --locked --path crates/rattle-alkanes-cli\nra mcp']) assert(html.includes(phrase), phrase);
+  for (const id of ['compileCli', 'compileHash', 'returnHex', 'hostedUrl', 'claude', 'codex', 'raInstall', 'localClaude', 'localCodex'])
+    assert(html.includes('data-copy="' + id + '"'), id);
+  for (const file of ['app.js', 'guides.mjs', 'host.mjs', 'styles.css', 'compiler/rattle_alkanes_wasm.js']) assert((await (await get('/' + file)).text()).length > 500);
+  const app = await (await get('/app.js')).text();
+  for (const [, id] of app.matchAll(/\$\('([^']+)'\)/g)) assert(ids.includes(id), 'Missing element #' + id);
+  for (const phrase of ['Z3 Proved', 'WASM Tested', 'Regtest Replayed', 'Regtest Pending', 'Outside Proof Scope',
+    'ra new my-', 'ra build && ra prove && ra test']) assert(app.includes(phrase), phrase);
+  console.log('PASS  Strict CSP, DOM bindings, readiness and proof labels, studio controls and copyable setup');
   const compilerWasm = await get('/compiler/rattle_alkanes_wasm_bg.wasm');
   assert.equal(compilerWasm.headers.get('content-type'), 'application/wasm');
   const compilerWasmBytes = Buffer.from(await compilerWasm.arrayBuffer());
@@ -37,6 +59,35 @@ try {
   compilerMod.initSync({ module: compilerWasmBytes });
   const templates = JSON.parse(compilerMod.list_templates());
   assert.equal(templates.length, 3);
+  assert.deepEqual(templates.map(t => t.title), ['Verified Counter', 'Aspane 21M Token', 'Constant-Product AMM']);
+  assert.equal(auditStatus(undefined).label, 'No report');
+  assert.equal(auditStatus({}).tone, '');
+  assert.equal(auditStatus({ passed: true }).tone, 'proved');
+  assert.equal(auditStatus({ passed: false }).tone, 'bad');
+  for (const { id, source } of templates) {
+    assert(starters[id].description.length > 30);
+    const compile = text => JSON.parse(compilerMod.compile_rattle(text));
+    const original = compile(source);
+    const bytes = Buffer.from(original.wasm_base64, 'base64');
+    assert.equal(original.wasm_size, bytes.length);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), original.sha256);
+    if (original.audit) assert.equal(auditStatus(original.audit).tone, 'proved');
+    const estimate = await deployEstimate(bytes);
+    assert.equal(estimate.witness, Math.ceil(estimate.size / 4));
+    assert.equal(estimate.sats, (150 + estimate.witness) * 2);
+    const clean = await post('/api/prove', { smt2: original.smt2 });
+    assert.equal(clean.claims.length, original.obligations.length);
+    assert(clean.claims.every(c => c.verdict === 'unsat'), id);
+    const mutation = breakInvariant(source, id);
+    assert(mutation.line > 1);
+    assert.equal(breakInvariant(mutation.source, id), null);
+    const broken = compile(mutation.source);
+    assert(broken.ok && broken.sha256 !== original.sha256, id);
+    const proof = await post('/api/prove', { smt2: broken.smt2 });
+    assert(proof.claims.some(c => c.verdict === 'sat'), id + ' mutation must produce a counterexample');
+    assert.equal(compile(source).wasm_base64, original.wasm_base64, 'Reset must reproduce ' + id);
+  }
+  console.log('PASS  All starters reproduce, prove unsat and produce real sat counterexamples after edits');
   const compiledAmm = JSON.parse(compilerMod.compile_rattle(templates.find(t => t.id === 'amm').source));
   assert(compiledAmm.ok && compiledAmm.wasm_size > 0 && compiledAmm.obligations.length >= 6);
   const compiledProof = await post('/api/prove', { smt2: compiledAmm.smt2 });
@@ -46,9 +97,16 @@ try {
   assert(liveSeed.ok, liveSeed.error_message);
   const liveQuote = liveVm.execute({ inputs: ['3', '0', '1000000'], storage: liveSeed.storage });
   assert.equal(liveQuote.return_data_hex, hex(word('1899318')));
+  const state = liveVm.execute({ inputs: ['2'], storage: liveSeed.storage });
+  assert.equal(state.return_data_hex, liveSeed.storage['/pool']);
+  assert.deepEqual(decodePool(unhex(state.return_data_hex), u128), {
+    assetA: '2:1', reserveA: 20000000n, assetB: '2:2', reserveB: 40000000n, product: 800000000000000n,
+  });
+  assert.equal(decodePool(unhex(liveQuote.return_data_hex), u128), null);
   console.log('PASS  Browser WASM compiler compiles AMM .rt -> Alkanes .wasm, Z3 proves all claims unsat, live host executes');
   assert.equal((await fetch(origin + '/server.mjs')).status, 404);
   const catalog = await (await get('/api/contracts')).json();
+  for (const c of catalog) assert.equal(models[c.id].claims.length, c.smt2.match(/\(check-sat\)/g).length, c.id);
   const contract = 'constant-product-amm', token = 'aspane-token';
   const pool = catalog.find(c => c.id === contract);
   assert(pool.source && pool.abi && pool.logs['proof.log'] && pool.smt2);

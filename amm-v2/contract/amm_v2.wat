@@ -5,7 +5,7 @@
   (import "env" "__load_storage" (func $load (param i32 i32) (result i32)))
   (import "env" "__height" (func $height (param i32)))
   (import "env" "abort" (func $abort (param i32 i32 i32 i32)))
-  (memory (export "memory") 1 1)
+  (memory (export "memory") 1)
   ;; All arithmetic arguments are pointers to little-endian words, unless
   ;; marked i64. The immutable addresses below refer to mutable data.
   (data (i32.const 16) "\01")

@@ -232,6 +232,7 @@ pub enum Expr {
         args: Vec<Expr>,
         span: Span,
     },
+    BlockHeight(Span),
     StorageGet {
         field: String,
         span: Span,
@@ -276,6 +277,7 @@ impl Expr {
             | Expr::Binary { span: s, .. }
             | Expr::If { span: s, .. }
             | Expr::Call { span: s, .. }
+            | Expr::BlockHeight(s)
             | Expr::StorageGet { span: s, .. }
             | Expr::StorageIsEmpty { span: s, .. }
             | Expr::PoolSeed { span: s, .. }
