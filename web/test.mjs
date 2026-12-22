@@ -107,9 +107,9 @@ try {
   assert.equal((await fetch(origin + '/server.mjs')).status, 404);
   const catalog = await (await get('/api/contracts')).json();
   for (const c of catalog) assert.equal(models[c.id].claims.length, c.smt2.match(/\(check-sat\)/g).length, c.id);
-  const contract = 'constant-product-amm', token = 'aspane-token';
+  const contract = 'amm', token = 'aspane-token';
   const pool = catalog.find(c => c.id === contract);
-  assert(pool.source && pool.abi && pool.logs['proof.log'] && pool.smt2);
+  assert(pool.source && pool.abi && pool.logs['tests.log'] && pool.smt2);
   const response = await get('/api/wasm/' + contract);
   assert.equal(response.headers.get('content-type'), 'application/wasm');
   const bytes = Buffer.from(await response.arrayBuffer());
@@ -117,7 +117,7 @@ try {
   assert(WebAssembly.validate(bytes));
   const builtIn = await post('/api/prove', { contract });
   assert(builtIn.passed);
-  assert.deepEqual(builtIn.claims.map(c => c.verdict), [...Array(8).fill('unsat'), 'sat']);
+  assert.deepEqual(builtIn.claims.map(c => c.verdict), [...Array(19).fill('unsat'), ...Array(3).fill('sat')]);
   const custom = await post('/api/prove', { smt2: '(declare-const n Int)(assert (< n n))(check-sat)' });
   assert.equal(custom.claims[0].verdict, 'unsat');
   await post('/api/prove', { smt2: '(include "local")(check-sat)' }, 400);
@@ -141,7 +141,7 @@ try {
 
   for (const c of catalog) {
     const buffer = await (await get('/api/wasm/' + c.id)).arrayBuffer();
-    const vm = createHost(buffer, (c.regtest_id || '2:3').split(':'));
+    const vm = createHost(buffer, c.regtest_id.split(':'));
     assert.deepEqual(vm.meta(), c.abi);
     if (c.id === token) {
       const { storage } = vm.execute({ inputs: ['0'] });
@@ -157,12 +157,11 @@ try {
       assert(seed.ok, seed.error_message);
       const quote = vm.execute({ inputs: ['3', '0', '1000000'], storage: seed.storage });
       assert.equal(quote.return_data_hex, hex(word('1899318')));
-      const swap = (min, ...deadline) => vm.execute({ inputs: ['1', min, ...deadline], storage: seed.storage,
+      const swap = (min, deadline = '0') => vm.execute({ inputs: ['1', min, deadline], storage: seed.storage,
         incoming_alkanes: [asset('1', '1000000')] });
-      const extra = c.id === 'amm-v2' ? ['0'] : [];
-      if (c.id === 'amm-v2') assert.equal(swap('1', '879999').error_message, 'expired');
-      assert.equal(swap('1899319', ...extra).error_message, 'slippage');
-      assert.equal(swap('1899318', ...extra).outgoing_alkanes[0].value, '1899318');
+      assert.equal(swap('1', '879999').error_message, 'expired');
+      assert.equal(swap('1899319').error_message, 'slippage');
+      assert.equal(swap('1899318').outgoing_alkanes[0].value, '1899318');
     }
     console.log('PASS  Shared browser WASM host with ' + c.id);
   }

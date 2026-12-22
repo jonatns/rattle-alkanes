@@ -1,7 +1,9 @@
 # Rattle Alkanes security review
 
-> **Remediation status (post-review update):** Every internal P0, P1, and P2 engineering blocker identified below has been fixed and covered by regression tests (`crates/rattle-alkanes-vm/tests/security_regressions.rs`, `amm-v2/tests/boundary.cjs --indexer-memory`, `tools/mainnet-preflight.mjs`, and concurrent `api/_lib.mjs` tests):
-> - **P0 #1 (512-page host memory growth):** Fixed in `amm-v2/contract/amm_v2.wat` (rebuilt `amm-v2/dist/amm_v2.wasm`, 3,619 B, SHA-256 `2d470dd9...`), `codegen.rs`, `audit.rs`, and `tools/mainnet-preflight.mjs`. Verified via `node amm-v2/tests/boundary.cjs --indexer-memory` (146/146 PASS) and `AlkaneVm::check_indexer_memory_growth(512)`.
+> **Where things are now:** this review covers an older commit and keeps its file paths. The token has since moved from the repository root to `contracts/token`, and AMM v2 from `amm-v2` to `contracts/amm`. AMM v1 and its folder were removed.
+
+> **Remediation status (post-review update):** Every internal P0, P1, and P2 engineering blocker identified below has been fixed and covered by regression tests (`crates/rattle-alkanes-vm/tests/security_regressions.rs`, `contracts/amm/tests/boundary.cjs --indexer-memory`, `tools/mainnet-preflight.mjs`, and concurrent `api/_lib.mjs` tests):
+> - **P0 #1 (512-page host memory growth):** Fixed in `contracts/amm/amm.wat`, `codegen.rs`, `audit.rs`, and `tools/mainnet-preflight.mjs`. Verified via `node contracts/amm/tests/boundary.cjs --indexer-memory` (146/146 PASS) and `AlkaneVm::check_indexer_memory_growth(512)`.
 > - **P0 #2 (Pure helper overflow & call-site `requires`):** Fixed via uniform checked arithmetic across pure helpers and handlers (propagating failures atomically through low-memory error slot `PURE_ERR_PTR = 4`) and call-site `call_requires` Z3 obligations in `smt.rs`.
 > - **P0 #3 (SMT control flow, shadowing, storage emptiness):** Fixed via path-guarded `live_guard`, `returns` merging, separated `vars`/`storage`/`empty` maps, typed `CheckedInfo`, and runtime enforcement of opcode `requires` clauses.
 > - **P0 #4 (Pool double consumption):** Fixed via per-handler `pool_consumed` guard in `emit_pool_seed` and `emit_pool_swap`.

@@ -9,21 +9,7 @@ export const models = {
       'With less than one mint left, supply stays unchanged.',
     ],
   },
-  'constant-product-amm': {
-    scope: 'The model checks the 0.30% fee, rounded payout and reserves. The final control intentionally rounds up.',
-    claims: [
-      'The divisor is positive and the exact quote is smaller than the output reserve.',
-      'Division rounds down. An input worth less than one output unit pays zero.',
-      'A swap can reduce the output reserve but can never empty it.',
-      'After fees, the reserve product meets the required minimum. The division remainder explains the difference.',
-      'Paying even one more unit would violate the fee rule.',
-      'Keeping the fee makes the product of the two reserves grow.',
-      'For bounded reserves, quoting and updating the pool fit in unsigned 64-bit integers.',
-      'The products used to check the fee and rounding rules also fit in 64 bits.',
-      'Rounding a payout up from 9 to 10 can shrink the reserve product. Z3 should find this bug.',
-    ],
-  },
-  'amm-v2': {
+  amm: {
     scope: 'These integer claims cover swaps, liquidity shares and accounting. The hand-written WASM assembly is separate. The last three controls model faulty pool rules.',
     claims: [
       'The initial reserve product fits in the available bits and its square root is in the search range.',

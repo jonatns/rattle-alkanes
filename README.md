@@ -59,15 +59,14 @@ Every claim should come back `unsat`, meaning no counterexample exists. Anything
 
 ## Reference contracts
 
-These were built before `ra` and do not use its compiler.
+Two finished contracts, built without `ra`, that the site and tests use.
 
-| Contract | Arithmetic proof | Replayed through real blocks |
+| Contract | Written in | Arithmetic proof |
 | --- | --- | --- |
-| [RT21 token](docs/RT21.md) | Real Rattle and Z3 | Yes |
-| [AMM v1](amm/README.md), fixed liquidity | Real Rattle and Z3 | Yes |
-| [AMM v2](amm-v2/README.md), withdrawable liquidity | Z3 only | No |
+| [RT21 token](contracts/token/README.md) | Real Rattle, with a WebAssembly adapter | Rattle and Z3 |
+| [Constant-product AMM](contracts/amm/README.md) | WebAssembly text | Z3 |
 
-`npm run` lists their build, test and proof commands.
+Both were deployed and used on a private Bitcoin regtest chain, and `npm test` replays those blocks through a local Alkanes indexer.
 
 ## Browser and AI tools
 
@@ -79,17 +78,16 @@ There are two MCP servers. `ra mcp` compiles, proves and runs your own `.rt` fil
 
 ```sh
 cargo test --workspace --locked
-npm ci --ignore-scripts && npm test && npm run amm:test
-node mcp/test.mjs && node web/test.mjs
+npm ci --ignore-scripts && npm test
 ```
 
-After changing anything in `crates/`, run `tools/build-web.sh` to rebuild the browser compiler in `web/compiler/`.
+`npm run` lists the build, test and proof commands for each contract. After changing anything in `crates/`, run `tools/build-web.sh` to rebuild the browser compiler in `web/compiler/`.
 
 | Folder | Contents |
 | --- | --- |
 | [`crates/`](crates) | The `ra` compiler, command line, test VM and browser build |
 | [`web/`](web), [`api/`](api), [`mcp/`](mcp) | Site, hosted API and reference contract tools |
-| [`contract/`](contract), [`amm/`](amm), [`amm-v2/`](amm-v2) | Reference contracts |
-| [`docs/`](docs) | Mainnet readiness, security review and RT21 |
+| [`contracts/`](contracts) | The two reference contracts and their shared test indexer |
+| [`docs/`](docs) | Mainnet readiness and security review |
 
 See [notices](notices) for third-party credits.

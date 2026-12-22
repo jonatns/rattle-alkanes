@@ -1,4 +1,4 @@
-# The pinned upstream Rattle toolchain, for `tools/build.sh` and `npm run amm:build`.
+# The pinned upstream Rattle toolchain, for `npm run token:build`.
 # docker build --platform linux/amd64 -f docker/Dockerfile.rattle -t rattle-toolchain docker
 # docker run --rm -it --platform linux/amd64 -v "$PWD:/project" rattle-toolchain
 # Both releases need AVX2 at runtime. Emulation alone may not provide it.

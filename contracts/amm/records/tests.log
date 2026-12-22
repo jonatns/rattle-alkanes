@@ -1,0 +1,14 @@
+> npm run amm:test
+PASS 22918 WASM host calls, 8751 expected rejections, 4096 exhaustive quote triples
+8192 randomized mixed operations { swap: 2069, add: 2082, remove: 1947, quote: 2094 }
+PASS AMM boundaries, 146 calls including 112 atomic reverts
+PASS A 2:1 mint split into change, seed and swap input
+PASS B 2:2 mint split into change, seed and swap input
+PASS pool 2:3 seeded with 20000000 A and 40000000 B
+PASS expired-refund returned all 1000000 A
+PASS min-out-refund returned all 1000000 A
+PASS A to B 1000000 in, 1899318 out
+PASS B to A 2000000 in, 1044377 out
+PASS add 70503518135 shares, excess refunded
+PASS remove 28283271 shares for 19954917 A, 40099264 B
+PASS 14 blocks. Final pool custody 49742899439 A, 99958001418 B.

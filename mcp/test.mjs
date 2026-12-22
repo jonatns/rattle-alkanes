@@ -7,8 +7,8 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { handleMcp } from './server.mjs';
 
-const token = 'aspane-token', pool = 'constant-product-amm';
-const wasm = readFileSync(new URL('../amm/dist/amm.wasm', import.meta.url));
+const token = 'aspane-token', pool = 'amm';
+const wasm = readFileSync(new URL('../contracts/amm/dist/amm.wasm', import.meta.url));
 const asset = (tx, value) => ({ block: '2', tx, value });
 async function exercise(send) {
   let id = 0;
@@ -37,14 +37,13 @@ async function exercise(send) {
   const { contracts } = await tool('list_contracts');
   const amm = contracts.find(c => c.id === pool);
   assert.equal(amm.raw_bytes, wasm.length);
-  assert.equal(amm.estimated_deploy_sats_at_2_sat_vb, 1402);
-  assert.match(amm.verification.wasm, /quote arithmetic only/);
+  assert.equal(amm.estimated_deploy_sats_at_2_sat_vb, 1824);
   assert.equal(contracts.find(c => c.id === token).estimated_deploy_sats_at_2_sat_vb, 1074);
   const read = await tool('read_contract', { contract: pool });
-  assert(read.source && read.abi && read.lib_antt && read.logs['proof.log'] && read.smt2);
+  assert(read.source && read.abi && read.logs['tests.log'] && read.smt2 && read.limbs_smt2);
   const proof = await tool('prove_math', { contract: pool });
   assert.equal(proof.passed, true);
-  assert.deepEqual(proof.claims.map(c => c.verdict), [...Array(8).fill('unsat'), 'sat']);
+  assert.deepEqual(proof.claims.map(c => c.verdict), [...Array(19).fill('unsat'), ...Array(3).fill('sat')]);
   assert.equal((await tool('prove_math', { contract: token })).claims.length, 3);
   const custom = await tool('prove_math', { smt2: '(echo "unsat")(check-sat)(assert false)(check-sat)' });
   assert.deepEqual(custom.claims.map(c => c.verdict), ['sat', 'unsat']);
@@ -57,12 +56,6 @@ async function exercise(send) {
     { contract: token, inputs: ['0'], storage: { '/supply': 'xyz' } },
   ]) assert.equal((await rpc('tools/call', { name: 'simulate_alkane', arguments: args })).isError, true);
 
-  if (contracts.some(c => c.id === 'amm-v2')) {
-    const v2 = await tool('prove_math', { contract: 'amm-v2' });
-    assert(v2.passed && v2.claims.some(c => c.verdict === 'sat'));
-    const info = await tool('read_contract', { contract: 'amm-v2' });
-    assert(info.wat && info.smt2 && info.limbs_smt2);
-  }
   const simulate = (contract, inputs, storage, incoming_alkanes) =>
     tool('simulate_alkane', { contract, inputs, storage, incoming_alkanes });
   const initToken = await simulate(token, ['0']);
@@ -72,16 +65,16 @@ async function exercise(send) {
   assert.equal(mint.storage['/supply'], '00e87648170000000000000000000000');
   const seed = await simulate(pool, ['0'], {}, [asset('1', '20000000'), asset('2', '40000000')]);
   assert(seed.ok);
-  assert.equal(seed.storage_writes['/pool'].length, 192);
+  assert.equal(seed.storage_writes['/pool'].length, 224);
   const incoming = [asset('1', '1000000')];
-  const rejected = await simulate(pool, ['1', '1899319'], seed.storage, incoming);
+  const rejected = await simulate(pool, ['1', '1899319', '0'], seed.storage, incoming);
   assert(rejected.aborted && !rejected.ok);
   assert.equal(rejected.error_message, 'slippage');
   assert.deepEqual(rejected.storage, seed.storage);
   assert.deepEqual(rejected.storage_writes, {});
-  const swap = await simulate(pool, ['1', '1899318'], seed.storage, incoming);
+  const swap = await simulate(pool, ['1', '1899318', '0'], seed.storage, incoming);
   assert.deepEqual(swap.outgoing_alkanes, [asset('2', '1899318')]);
-  const reverse = await tool('simulate_alkane', { wasm_base64: wasm.toString('base64'), inputs: ['1', '1'],
+  const reverse = await tool('simulate_alkane', { wasm_base64: wasm.toString('base64'), inputs: ['1', '1', '0'],
     incoming_alkanes: [asset('2', '2000000')], storage: swap.storage });
   assert.deepEqual(reverse.outgoing_alkanes, [asset('1', '1044377')]);
   const exact = await tool('verify_bytecode', { reference: pool, target_base64: wasm.toString('base64') });

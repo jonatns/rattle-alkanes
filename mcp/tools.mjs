@@ -7,7 +7,7 @@ import { runZ3 } from './prove.mjs';
 
 const maxBytes = 256 * 1024;
 const text = description => ({ type: 'string', description });
-const name = text('Contract ID from list_contracts, such as aspane-token, constant-product-amm or amm-v2');
+const name = text('Contract ID from list_contracts, aspane-token or amm');
 const base64 = text('Base64 encoded raw WASM, up to 256 KiB');
 const uint = { type: 'string', pattern: '^[0-9]{1,39}$', description: 'Unsigned decimal u128' };
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });

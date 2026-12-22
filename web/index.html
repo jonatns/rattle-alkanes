@@ -83,10 +83,10 @@
         <section>
           <h3>Checks available today</h3>
           <ul>
-            <li><b>Z3 mathematical invariants</b><p>Models cover supply, swaps and liquidity. Of the reference contracts, only the first AMM has a proof of its compiled quote. Contracts you compile with <code>ra</code> get one for every helper.</p></li>
+            <li><b>Z3 mathematical invariants</b><p>Models cover supply, swaps and liquidity. The compiled code of the reference contracts is tested, not proved. Contracts you compile with <code>ra</code> also get a proof for every compiled helper.</p></li>
             <li><b>Deterministic builds</b><p>Rebuilding a starter with the same compiler reproduces its WASM bytes. Reference files have separate SHA-256 manifests.</p></li>
             <li><b>Static WASM checks</b><p>Local checks cover module structure, host imports and memory limits. They cannot guarantee correct runtime behavior.</p></li>
-            <li><b>Host tests and regtest replay</b><p>All three have host tests. RT21 and the first AMM also passed Bitcoin block replays. AMM v2 still needs a replay.</p></li>
+            <li><b>Host tests and regtest replay</b><p>Both reference contracts have host tests and passed a Bitcoin block replay through a local indexer.</p></li>
           </ul>
         </section>
         <section>
@@ -101,7 +101,7 @@
       </div>
       <div class="model-check">
         <button id="runModels">Check all models with Z3</button>
-        <p id="modelSummary" class="small" role="status">Run the three reference models. This updates the contract cards above.</p>
+        <p id="modelSummary" class="small" role="status">Run both reference models. This updates the contract cards above.</p>
       </div>
     </section>
     <section class="panel estimator">

@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString('en-US');
 const pretty = data => JSON.stringify(data, null, 2);
 const escape = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const token = 'aspane-token', amm = 'constant-product-amm';
+const token = 'aspane-token', amm = 'amm';
 let contracts;
 
 function status(id, message, bad = false) {
@@ -41,30 +41,27 @@ $('theme').onclick = () => {
 const icons = {
   [token]: '<ellipse cx="10" cy="6" rx="7.5" ry="3"/><path d="M2.5 6v5c0 4 15 4 15 0V6M2.5 11v5c0 2 4 3 7 3"/><circle cx="17" cy="17" r="5"/>',
   [amm]: '<path d="M3 8h17l-5-5m6 13H4l5 5"/>',
-  'amm-v2': '<path d="M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5"/>',
 };
 const descriptions = {
   [token]: 'Mint 1,000 RT21 per call until the supply reaches 21 million tokens.',
-  [amm]: 'Swap either way with a 0.30% fee and a minimum payout. Seed liquidity stays locked.',
-  'amm-v2': 'Add or remove liquidity, hold pool shares and set swap deadlines. Built from WAT.',
+  [amm]: 'Swap either way with a 0.30% fee, add or remove liquidity, and set a minimum payout and deadline.',
 };
 const modelResults = new Map();
 function proofEvidence(c) {
   const v = c.verification;
   const recorded = v.execution.startsWith('Recorded');
-  const documented = v.execution.includes('v2 README');
   const tests = c.logs['tests.log'] || '';
-  const replayed = c.regtest_id && recorded && /Three mined regtest blocks replayed|PASS 11 blocks\. Final pool custody/.test(tests);
+  const blocks = /Three mined regtest blocks replayed/.test(tests) ? 3 : tests.match(/PASS (\d+) blocks\. Final pool custody/)?.[1];
+  const replayed = recorded && !!blocks;
   const ran = modelResults.get(c.id);
   const proved = ran ?? v.z3.startsWith('Recorded');
-  const scope = c.id === token ? 'Supply cap' : c.id === amm ? 'Quote math' : 'Liquidity math';
+  const scope = c.id === token ? 'Supply cap' : 'Swaps and liquidity';
   return [
     [proved ? 'Z3 Proved' : ran === false ? 'Z3 Incomplete' : 'Z3 Model', scope,
       ran ? 'The model passed all expected checks in this session.' :
         ran === false ? 'Some model checks failed. Run the model in Playground to see the results.' : v.z3, proved],
-    [recorded || documented ? 'WASM Tested' : 'WASM Untested', recorded ? 'Host log' : documented ? 'README only' : 'No record',
-      v.execution, recorded || documented],
-    [replayed ? 'Regtest Replayed' : 'Regtest Pending', replayed ? (c.id === token ? '3 blocks' : '11 blocks') : 'No replay',
+    [recorded ? 'WASM Tested' : 'WASM Untested', recorded ? 'Host log' : 'No record', v.execution, recorded],
+    [replayed ? 'Regtest Replayed' : 'Regtest Pending', replayed ? blocks + ' blocks' : 'No replay',
       replayed ? 'Recorded block replay through the pinned local indexer.' : 'No recorded Bitcoin block replay for this build.', replayed],
     ['Outside Proof Scope', 'Host & ledger', v.host, false],
   ];
@@ -72,7 +69,7 @@ function proofEvidence(c) {
 function card(c) {
   return `<article class="panel card">
     <div class="spread"><span class="icon"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true">${icons[c.id]}</svg></span>
-      <span class="tag">${c.regtest_id ? 'Regtest ' + escape(c.regtest_id) : 'WAT build'}</span></div>
+      <span class="tag">Regtest ${escape(c.regtest_id)}</span></div>
     <div class="description"><h3>${escape(c.name)}</h3><p>${descriptions[c.id]}</p></div>
     <dl class="checks">${proofEvidence(c).map(([label, detail, explanation, verified]) =>
       `<div title="${escape(explanation)}"><dt class="${verified ? 'good' : ''}"><span aria-hidden="true">${verified ? '✓' : '–'}</span> ${escape(label)}</dt><dd>${escape(detail)}</dd></div>`).join('')}</dl>
@@ -119,8 +116,7 @@ function estimate() {
   status('rattleSize', fmt(build.gzip_bytes) + ' B gzip');
   $('rattleBar').value = 100 * ours / rust;
   status('estimateNote', 'Estimated savings of ' + fmt(rust - ours) + ' sats against a 19.2 KB example. Both use ' + build.overhead_vbytes +
-    ' vB of transaction overhead' + (build.id === 'amm-v2' ? ' from the first AMM' : ' from regtest') +
-    ' plus one vB per four compressed bytes, rounded up. Excludes postage.');
+    ' vB of transaction overhead' + ' from regtest plus one vB per four compressed bytes, rounded up. Excludes postage.');
 }
 $('rate').oninput = $('estimateBuild').onchange = estimate;
 
@@ -135,7 +131,6 @@ function highlight(source) {
 }
 function editor(c) {
   const files = [[c.source_path.split('/').at(-1), c.source], [c.smt2_path.split('/').at(-1), c.smt2], ['abi.json', pretty(c.abi)]];
-  if (c.wat && c.source !== c.wat) files.push(['amm_v2.wat', c.wat]);
   if (c.limbs_smt2) files.push(['limbs.smt2', c.limbs_smt2]);
   if (c.lib_antt) files.push(['Lib.antt', c.lib_antt]);
   $('tabs').replaceChildren();
@@ -236,9 +231,7 @@ $('direction').onchange = () => { $('minimum').value = '1'; refreshQuote(); };
 $('amount').oninput = refreshQuote;
 $('tight').onclick = () => { $('minimum').value = String(quote + 1n); };
 $('swap').onclick = () => {
-  const args = ['1', number('minimum')];
-  if (active.id === 'amm-v2') args.push('0');
-  transact(args, [asset($('direction').value === '0' ? '1' : '2', number('amount'))], 'Swap accepted');
+  transact(['1', number('minimum'), '0'], [asset($('direction').value === '0' ? '1' : '2', number('amount'))], 'Swap accepted');
 };
 $('init').onclick = () => transact(['0'], [], 'Initialized with zero supply');
 $('mint').onclick = () => transact(['77'], [], 'Minted 1,000 RT21');
@@ -268,13 +261,13 @@ async function playground(c) {
   try {
     const bytes = await binary(c.id);
     if (active !== c) return;
-    vm = createHost(bytes, (c.regtest_id || '2:3').split(':'));
+    vm = createHost(bytes, c.regtest_id.split(':'));
     $('token').hidden = c.id !== token;
     $('pool').hidden = c.id === token;
     $('reset').disabled = false;
     reset();
     status('vmStatus', 'SHA-256 matched · ' + (c.id === token ? '8 display decimals' :
-      'Raw units · 0.30% fee' + (c.id === 'amm-v2' ? ' · No deadline · WAT build' : ' · Locked seed')));
+      'Raw units · 0.30% fee · No deadline'));
   } catch (e) { if (active === c) status('vmStatus', e.message, true); }
 }
 
@@ -358,7 +351,7 @@ const examples = {
   read_contract: { contract: token },
   prove_math: { contract: amm },
   simulate_alkane: { contract: token, inputs: ['77'], storage: { '/supply': '00'.repeat(16) } },
-  verify_bytecode: { reference: amm, target_path: 'amm/dist/amm.wasm' },
+  verify_bytecode: { reference: amm, target_path: 'contracts/amm/dist/amm.wasm' },
 };
 async function connect() {
   if (connected) return;

@@ -1,0 +1,40 @@
+Z3 version 5.4.1 - 64 bit
+init: bracket and product width => unsat
+init: one greedy bit preserves the square-root bracket => unsat
+init: terminal bracket determines the unique floor below 2^112 => unsat
+init: exact threshold, positive mint and permanently unissued shares => unsat
+swap: fee factors and denominator fit 123 bits, product fits u256 => unsat
+swap: positive reserves and valid remainder => unsat
+swap: largest possible integer satisfying the fee inequality => unsat
+swap: strict product growth, including dust quotes => unsat
+add: full products fit and saturating an oversized candidate preserves every acceptable minimum => unsat
+add: consumption is positive and refunds cannot underflow => unsat
+add: non-dilution on both sides and circulating supply accounting => unsat
+add: ceiling products fit, reserve capacity checks are exact => unsat
+remove: strict solvency, product and reserve widths => unsat
+remove: backing per share never decreases on either side => unsat
+remove: locked floor and exact circulation after partial or complete redemption => unsat
+division: bit step preserves Euclidean decomposition without remainder overflow => unsat
+division: exact high-half overflow test and ceiling correction => unsat
+division: shifting the packed word extracts the next input bit and appends a quotient bit => unsat
+mul: two shifted cross products and both carries reconstruct exact u128 by u128 => unsat
+control: rounding withdrawals up dilutes remaining LPs => sat
+control: rounding deposit consumption down dilutes existing LPs => sat
+control: unlocked seed enables a swap that prices a depositor out => sat
+PASS 19 unsat, 3 sat
+add: low carry and high limb including carry out => unsat
+sub: low borrow and high limb including borrow out => unsat
+mul: split into unsigned halves recomposes the input => unsat
+mul: expansion of the exact 128-bit product into four partial products => unsat
+mul: each half product fits 64 bits and is bounded by (2^32-1)^2 => unsat
+mul_wide_u64: assemble bounded p00=a, p01=b, p10=c, p11=d without overflow => unsat
+u112: weighted sums fit 123 bits => unsat
+limb bound: 64 by 64 => unsat
+limb bound: 48 by 64 => unsat
+limb bound: 59 by 64 => unsat
+limb bound: 48 by 48 => unsat
+limb bound: 48 by 59 => unsat
+u256: u112 x u112 fits 224 bits => unsat
+u256: u112 x u123 fits 235 bits => unsat
+u256: u112 x u128 fits 240 bits => unsat
+PASS 15 unsat, 0 sat

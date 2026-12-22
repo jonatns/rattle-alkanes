@@ -22,7 +22,7 @@ fn load(path: &str) -> AlkaneVm {
 
 #[test]
 fn rt21_metadata_mint_and_last_issuance() {
-    let mut vm = load("dist/rt21.wasm");
+    let mut vm = load("contracts/token/dist/rt21.wasm");
     const AMOUNT: u128 = 100_000_000_000;
     const CAP: u128 = AMOUNT * 21_000;
     revert(&mut vm, request(&[77], &[]), "missing supply");
@@ -59,45 +59,8 @@ fn rt21_metadata_mint_and_last_issuance() {
 }
 
 #[test]
-fn amm_v1_quotes_swaps_and_storage_match_the_oracle() {
-    let mut vm = load("amm/dist/amm.wasm");
-    let (mut x, mut y) = (1_000_000, 2_000_000);
-    let seed = request(&[0], &[transfer(A, x), transfer(B, y)]);
-    success(&mut vm, seed.clone());
-    revert(&mut vm, seed, "already initialized");
-    for (dir, dx) in [(0, 10_000), (1, 9000)] {
-        let (src, dst, out) = if dir == 0 {
-            (A, B, quote(x, y, dx))
-        } else {
-            (B, A, quote(y, x, dx))
-        };
-        assert_eq!(
-            success(&mut vm, request(&[3, dir, dx], &[])).return_data,
-            out.to_le_bytes()
-        );
-        revert(
-            &mut vm,
-            request(&[1, out + 1], &[transfer(src, dx)]),
-            "slippage",
-        );
-        let r = success(&mut vm, request(&[1, out], &[transfer(src, dx)]));
-        assert_eq!(r.outgoing_alkanes, [transfer(dst, out)]);
-        if dir == 0 {
-            x += dx;
-            y -= out;
-        } else {
-            x -= out;
-            y += dx;
-        }
-        let state = success(&mut vm, request(&[2], &[]));
-        assert_eq!(state.return_data, pool_bytes(x, y));
-        assert_eq!(vm.storage()["/pool"], state.return_data);
-    }
-}
-
-#[test]
-fn amm_v2_deadlines_liquidity_and_swaps() {
-    let mut vm = load("amm-v2/dist/amm_v2.wasm");
+fn amm_deadlines_liquidity_and_swaps() {
+    let mut vm = load("contracts/amm/dist/amm.wasm");
     let deadline = u128::from(u64::MAX);
     let mut seed = request(
         &[0, deadline - 1],
