@@ -1,6 +1,10 @@
-//! Synthesize QF_NIA obligations for pure arithmetic, inline assertions and
-//! scalar postconditions. A proof covers the mathematical model under its
-//! assumptions. Runtime host behavior and transfer accounting require VM tests.
+//! Synthesize QF_NIA obligations for pure arithmetic, inline assertions,
+//! postconditions and payouts. A proof covers the mathematical model under its
+//! assumptions. How the host settles transfers still requires replay tests.
+//!
+//! Every token leaving a contract is covered by a rule. `transfer_self` needs
+//! an `ensures` that mentions `transferred_self()`, and `pool::swap_with` must
+//! never shrink the product of its reserves.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -9,8 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ast::*;
 use crate::check::CheckedContract;
+use crate::compiled::{self, Helpers, Value};
 
-const U64_MODULUS: &str = "18446744073709551616"; // 2^64
+pub(crate) const U64_MODULUS: &str = "18446744073709551616"; // 2^64
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofObligation {
@@ -29,16 +34,28 @@ enum Mode {
     Spec,
 }
 
-struct SmtEnv<'a> {
+pub(crate) struct SmtEnv<'a> {
     checked: &'a CheckedContract,
+    helpers: &'a Helpers<'a>,
     func: &'a FnDef,
     script: &'a mut String,
     obligations: &'a mut Vec<ProofObligation>,
     vars: HashMap<String, String>,
     storage: HashMap<String, String>,
     empty: HashMap<String, String>,
+    entry: HashMap<String, String>,
+    transferred: String,
+    transfers: bool,
+    /// Whether any rule mentions `transferred_self()`.
+    payout_ruled: bool,
     decls: Vec<String>,
-    assumptions: Vec<String>,
+    pub(crate) assumptions: Vec<String>,
+    // Claims already emitted for this function, usable by its compiled claim.
+    checks: Vec<String>,
+    /// Operands and results of each division in evaluation order.
+    pub(crate) divisions: Vec<[String; 4]>,
+    /// Where the compiled body's divisions start in `divisions`.
+    compiled_from: Option<usize>,
     fresh: usize,
     check_index: usize,
     height_declared: bool,
@@ -49,20 +66,29 @@ struct SmtEnv<'a> {
 impl<'a> SmtEnv<'a> {
     fn new(
         checked: &'a CheckedContract,
+        helpers: &'a Helpers<'a>,
         func: &'a FnDef,
         script: &'a mut String,
         obligations: &'a mut Vec<ProofObligation>,
     ) -> Self {
         Self {
             checked,
+            helpers,
             func,
             script,
             obligations,
             vars: HashMap::new(),
             storage: HashMap::new(),
             empty: HashMap::new(),
+            entry: HashMap::new(),
+            transferred: "0".into(),
+            transfers: false,
+            payout_ruled: false,
             decls: Vec::new(),
             assumptions: Vec::new(),
+            checks: Vec::new(),
+            divisions: Vec::new(),
+            compiled_from: None,
             fresh: 0,
             check_index: 0,
             height_declared: false,
@@ -70,7 +96,7 @@ impl<'a> SmtEnv<'a> {
         }
     }
 
-    fn fresh_name(&mut self, prefix: &str) -> String {
+    pub(crate) fn fresh_name(&mut self, prefix: &str) -> String {
         self.fresh += 1;
         // '$' cannot collide with a Rattle source identifier.
         format!("$tmp_{}_{prefix}", self.fresh)
@@ -81,13 +107,13 @@ impl<'a> SmtEnv<'a> {
         self.decls.push(format!("(declare-const {name} {sort})"));
     }
 
-    fn declare_u64_var(&mut self, name: &str) {
+    pub(crate) fn declare_u64_var(&mut self, name: &str) {
         self.declare(name, Type::U64);
         self.assumptions
             .push(format!("(and (>= {name} 0) (< {name} {U64_MODULUS}))"));
     }
 
-    fn bind(&mut self, name: &str, ty: Type, term: &str) -> String {
+    pub(crate) fn bind(&mut self, name: &str, ty: Type, term: &str) -> String {
         let sym = self.fresh_name(name);
         self.declare(&sym, ty);
         self.assumptions.push(format!("(= {sym} {term})"));
@@ -126,6 +152,12 @@ impl<'a> SmtEnv<'a> {
         live
     }
 
+    // The runtime reverts unless `cond` holds, so later steps may rely on it.
+    fn assume(&mut self, guard: Option<&str>, cond: &str) {
+        let fact = wrap_guard(self.live_guard(guard).as_deref(), cond);
+        self.assumptions.push(fact);
+    }
+
     fn eval_body(&mut self, body: &Block, guard: Option<&str>, mode: Mode) -> Option<String> {
         let caller = std::mem::take(&mut self.returns);
         let mut result = self.eval_block(body, guard, mode);
@@ -145,12 +177,36 @@ impl<'a> SmtEnv<'a> {
 
     fn check(&mut self, kind: &str, description: &str, guard: Option<&str>, condition: &str) {
         self.check_index += 1;
-        self.emit(
-            kind,
-            self.check_index,
-            description,
-            &wrap_guard(self.live_guard(guard).as_deref(), condition),
-        );
+        let claim = wrap_guard(self.live_guard(guard).as_deref(), condition);
+        self.emit(kind, self.check_index, description, &claim);
+        self.checks.push(claim);
+    }
+
+    /// Exact Euclidean quotient and remainder. This avoids nonlinear `div`
+    /// stalls and says nothing outside its domain.
+    pub(crate) fn divide(&mut self, l: &str, r: &str, guard: Option<&str>) -> (String, String) {
+        let q = self.fresh_name("q");
+        let rem = self.fresh_name("r");
+        self.declare(&q, Type::U64);
+        self.declare(&rem, Type::U64);
+        let domain = combine_guard(guard, &format!("(and (> {r} 0) (>= {l} 0))"));
+        self.assumptions.push(format!(
+            "(=> {domain} (and (= {l} (+ (* {r} {q}) {rem})) (>= {rem} 0) (< {rem} {r}) (>= {q} 0)))"
+        ));
+        // Codegen keeps evaluation order, so the nth compiled division mirrors
+        // the nth in the source. Quotients are unique, which makes this true
+        // for any pair. It only spares the solver from rediscovering it.
+        let twin = self
+            .compiled_from
+            .and_then(|start| self.divisions.get(self.divisions.len() - start));
+        if let Some([l2, r2, q2, rem2]) = twin {
+            self.assumptions.push(format!(
+                "(=> (and (= {l} {l2}) (= {r} {r2}) (> {r} 0) (>= {l} 0)) (and (= {q} {q2}) (= {rem} {rem2})))"
+            ));
+        }
+        self.divisions
+            .push([l.into(), r.into(), q.clone(), rem.clone()]);
+        (q, rem)
     }
 
     fn eval_expr(&mut self, expr: &Expr, guard: Option<&str>, mode: Mode) -> String {
@@ -214,16 +270,7 @@ impl<'a> SmtEnv<'a> {
                     BinOp::Sub => format!("(- {l} {r})"),
                     BinOp::Mul => format!("(* {l} {r})"),
                     BinOp::Div | BinOp::Rem => {
-                        // Exact Euclidean division avoids nonlinear (div ...) stalls.
-                        let q = self.fresh_name("q");
-                        let rem = self.fresh_name("r");
-                        self.declare(&q, Type::U64);
-                        self.declare(&rem, Type::U64);
-                        let euclid = format!(
-                            "(and (= {l} (+ (* {r} {q}) {rem})) (>= {rem} 0) (< {rem} {r}) (>= {q} 0))"
-                        );
-                        let domain = combine_guard(guard, &format!("(and (> {r} 0) (>= {l} 0))"));
-                        self.assumptions.push(format!("(=> {domain} {euclid})"));
+                        let (q, rem) = self.divide(&l, &r, guard);
                         if matches!(op, BinOp::Div) { q } else { rem }
                     }
                     BinOp::Eq => format!("(= {l} {r})"),
@@ -265,31 +312,13 @@ impl<'a> SmtEnv<'a> {
                     .iter()
                     .map(|arg| self.eval_expr(arg, guard, mode))
                     .collect();
-                let callee = self
-                    .checked
-                    .contract
-                    .functions
-                    .iter()
-                    .find(|f| &f.name == name)
-                    .unwrap();
-                let saved = std::mem::take(&mut self.vars);
-                for ((param, _, _), term) in callee.params.iter().zip(terms) {
-                    self.vars.insert(param.clone(), term);
-                }
-                if mode != Mode::Spec {
-                    for (idx, req) in callee.requires.iter().enumerate() {
-                        let req_term = self.eval_expr(req, guard, Mode::Spec);
-                        self.check(
-                            "call_requires",
-                            &format!("precondition #{} of `{name}` holds at call site", idx + 1),
-                            guard,
-                            &req_term,
-                        );
-                    }
-                }
-                let result = self.eval_body(&callee.body, guard, Mode::Spec);
-                self.vars = saved;
-                result.expect("checked pure helper returns a value")
+                self.call(name, &terms, guard, mode)
+            }
+            Expr::Old { field, .. } => self.entry[field].clone(),
+            // The checker only allows this inside `ensures`.
+            Expr::TransferredSelf(_) => {
+                self.payout_ruled = true;
+                self.transferred.clone()
             }
             Expr::BlockHeight(_) => {
                 // One unconstrained u64, stable throughout this invocation.
@@ -301,14 +330,132 @@ impl<'a> SmtEnv<'a> {
             }
             Expr::StorageGet { field, .. } => self.storage[field].clone(),
             Expr::StorageIsEmpty { field, .. } => self.empty[field].clone(),
-            Expr::PoolQuoteWith { .. } | Expr::PoolSwapWith { .. } => {
-                // The pool adapter is outside the scalar SMT model.
-                let out = self.fresh_name("pool_result");
-                self.declare_u64_var(&out);
+            Expr::PoolSwapWith {
+                min_out,
+                max_reserve,
+                quote_fn,
+                ..
+            } => {
+                let min_out = self.eval_expr(min_out, guard, mode);
+                let max = self.eval_expr(max_reserve, guard, mode);
+                let dx = self.fresh_name("dx");
+                self.declare_u64_var(&dx);
+                let (x, y, out) = self.pool_price(quote_fn, &dx, &max, guard, mode);
+                self.assume(guard, &format!("(and (> {out} 0) (>= {out} {min_out}))"));
+                self.check(
+                    "pool_product",
+                    &format!("swaps priced by `{quote_fn}` never shrink the reserve product"),
+                    guard,
+                    &format!("(>= (* (+ {x} {dx}) (- {y} {out})) (* {x} {y}))"),
+                );
                 out
             }
-            Expr::PoolSeed { .. } | Expr::PoolReadState { .. } => "0".into(),
+            Expr::PoolQuoteWith {
+                dir,
+                amount_in,
+                max_reserve,
+                quote_fn,
+                ..
+            } => {
+                self.eval_expr(dir, guard, mode);
+                let dx = self.eval_expr(amount_in, guard, mode);
+                let max = self.eval_expr(max_reserve, guard, mode);
+                self.pool_price(quote_fn, &dx, &max, guard, mode).2
+            }
+            Expr::PoolSeed { max_reserve, .. } => {
+                self.eval_expr(max_reserve, guard, mode);
+                "0".into()
+            }
+            Expr::PoolReadState { .. } => "0".into(),
         }
+    }
+
+    /// Evaluate something about a helper with its parameters bound to `args`.
+    fn within<T>(
+        &mut self,
+        name: &str,
+        args: &[String],
+        eval: impl FnOnce(&mut Self, &'a FnDef) -> T,
+    ) -> T {
+        let functions = &self.checked.contract.functions;
+        let helper = functions.iter().find(|f| f.name == name).unwrap();
+        let params = helper.params.iter().map(|(param, _, _)| param.clone());
+        let bound = params.zip(args.iter().cloned()).collect();
+        let saved = std::mem::replace(&mut self.vars, bound);
+        let result = eval(self, helper);
+        self.vars = saved;
+        result
+    }
+
+    pub(crate) fn preconditions(
+        &mut self,
+        name: &str,
+        args: &[String],
+        guard: Option<&str>,
+    ) -> Vec<String> {
+        self.within(name, args, |env, helper| {
+            let requires = helper.requires.iter();
+            requires
+                .map(|r| env.eval_expr(r, guard, Mode::Spec))
+                .collect()
+        })
+    }
+
+    /// The specified result of a helper, without checking its preconditions.
+    fn inline(&mut self, name: &str, args: &[String], guard: Option<&str>) -> String {
+        self.within(name, args, |env, helper| {
+            env.eval_body(&helper.body, guard, Mode::Spec)
+                .expect("checked pure helper returns a value")
+        })
+    }
+
+    pub(crate) fn compiled_call(&mut self, name: &str, args: &[String], path: &str) -> Value {
+        let term = self.inline(name, args, Some(path));
+        match self.checked.fn_sigs[name].1 {
+            Type::Bool => Value::Bool(term),
+            _ => Value::Int(term),
+        }
+    }
+
+    fn call(&mut self, name: &str, args: &[String], guard: Option<&str>, mode: Mode) -> String {
+        if mode != Mode::Spec {
+            let conditions = self.preconditions(name, args, guard);
+            for (index, condition) in conditions.iter().enumerate() {
+                self.check(
+                    "call_requires",
+                    &format!("precondition #{} of `{name}` holds at call site", index + 1),
+                    guard,
+                    condition,
+                );
+            }
+        }
+        self.inline(name, args, guard)
+    }
+
+    /// Price a trade against any reserves the pool adapter would accept.
+    /// Returns the input reserve, the output reserve and the amount out.
+    fn pool_price(
+        &mut self,
+        quote_fn: &str,
+        dx: &str,
+        max: &str,
+        guard: Option<&str>,
+        mode: Mode,
+    ) -> (String, String, String) {
+        let (x, y) = (
+            self.fresh_name("reserve_in"),
+            self.fresh_name("reserve_out"),
+        );
+        self.declare_u64_var(&x);
+        self.declare_u64_var(&y);
+        self.assume(
+            guard,
+            &format!("(and (> {x} 0) (> {y} 0) (> {dx} 0) (<= {y} {max}) (<= (+ {x} {dx}) {max}))"),
+        );
+        let term = self.call(quote_fn, &[x.clone(), y.clone(), dx.into()], guard, mode);
+        let out = self.bind("pool_out", Type::U64, &term);
+        self.assume(guard, &format!("(< {out} {y})"));
+        (x, y, out)
     }
 
     fn eval_block(&mut self, block: &Block, guard: Option<&str>, mode: Mode) -> Option<String> {
@@ -322,8 +469,7 @@ impl<'a> SmtEnv<'a> {
                 }
                 Stmt::Require { cond, .. } => {
                     let term = self.eval_expr(cond, guard, mode);
-                    self.assumptions
-                        .push(wrap_guard(self.live_guard(guard).as_deref(), &term));
+                    self.assume(guard, &term);
                 }
                 Stmt::Prove { cond, .. } => {
                     if mode != Mode::Spec {
@@ -355,7 +501,16 @@ impl<'a> SmtEnv<'a> {
                     }
                     return result;
                 }
-                Stmt::TransferSelf { amount: expr, .. } | Stmt::Expr { expr, .. } => {
+                Stmt::TransferSelf { amount, .. } => {
+                    let mut paid = self.eval_expr(amount, guard, mode);
+                    if let Some(g) = self.live_guard(guard) {
+                        paid = format!("(ite {g} {paid} 0)");
+                    }
+                    let total = format!("(+ {} {paid})", self.transferred);
+                    self.transferred = self.bind("transferred", Type::U64, &total);
+                    self.transfers = true;
+                }
+                Stmt::Expr { expr, .. } => {
                     self.eval_expr(expr, guard, mode);
                 }
             }
@@ -372,13 +527,16 @@ impl<'a> SmtEnv<'a> {
         let func = self.func;
         let mode = if func.opcode.is_some() {
             for field in &self.checked.contract.storage {
+                let empty = format!("$empty_{}", field.name);
+                self.declare(&empty, Type::Bool);
                 if field.ty == StorageType::U64 {
                     let pre = format!("$pre_{}", field.name);
                     self.declare_u64_var(&pre);
-                    self.storage.insert(field.name.clone(), pre);
+                    // Reading an empty scalar field returns zero.
+                    self.assume(Some(&empty), &format!("(= {pre} 0)"));
+                    self.storage.insert(field.name.clone(), pre.clone());
+                    self.entry.insert(field.name.clone(), pre);
                 }
-                let empty = format!("$empty_{}", field.name);
-                self.declare(&empty, Type::Bool);
                 self.empty.insert(field.name.clone(), empty);
             }
             Mode::Handler
@@ -398,6 +556,7 @@ impl<'a> SmtEnv<'a> {
             let assumption = self.eval_expr(req, None, Mode::Spec);
             self.assumptions.push(assumption);
         }
+        self.divisions.clear();
         let result = self.eval_body(&func.body, None, mode);
         if let Some(term) = result
             && matches!(func.ret, Type::U64 | Type::Bool)
@@ -411,6 +570,69 @@ impl<'a> SmtEnv<'a> {
                 "ensures",
                 index + 1,
                 &format!("postcondition #{} of `{}`", index + 1, func.name),
+                &claim,
+            );
+        }
+        match mode {
+            Mode::Handler => self.contract_rules(),
+            _ => self.compiled_claim(),
+        }
+    }
+
+    /// The bytes on chain compute the same helper the other claims describe.
+    fn compiled_claim(&mut self) {
+        // The source arithmetic was just claimed not to overflow.
+        self.assumptions.append(&mut self.checks);
+        self.compiled_from = Some(self.divisions.len());
+        let args = self.func.params.iter().map(|(name, ty, _)| {
+            let symbol = format!("$arg_{name}");
+            match ty {
+                Type::Bool => Value::Bool(symbol),
+                _ => Value::Int(symbol),
+            }
+        });
+        let args = args.collect();
+        let (description, claim) = match compiled::run(self.helpers, &self.func.name, args, self) {
+            Ok(outcome) => (
+                "compiled WASM returns the value these claims describe".into(),
+                format!(
+                    "(and (= {} {}) {})",
+                    outcome.value,
+                    self.vars["result"],
+                    outcome.succeeds.join(" ")
+                ),
+            ),
+            Err(reason) => (
+                format!("compiled WASM could not be checked: {reason}"),
+                "false".into(),
+            ),
+        };
+        self.emit("compiled", 1, &description, &claim);
+    }
+
+    fn contract_rules(&mut self) {
+        let rules = &self.checked.contract.ensures;
+        // Contract rules name shared state only, never this handler's names.
+        self.vars.clear();
+        for (index, rule) in rules.iter().enumerate() {
+            let claim = self.eval_expr(rule, None, Mode::Spec);
+            self.emit(
+                "contract_ensures",
+                index + 1,
+                &format!(
+                    "contract rule #{} holds after `{}`",
+                    index + 1,
+                    self.func.name
+                ),
+                &claim,
+            );
+        }
+        if self.transfers && !self.payout_ruled {
+            let claim = format!("(= {} 0)", self.transferred);
+            self.emit(
+                "payout_rule",
+                1,
+                "no rule covers this payout. Add an `ensures` that mentions `transferred_self()`",
                 &claim,
             );
         }
@@ -431,7 +653,12 @@ fn wrap_guard(guard: Option<&str>, cond: &str) -> String {
     }
 }
 
-pub fn generate_smt(checked: &CheckedContract) -> (String, Vec<ProofObligation>) {
+pub(crate) fn generate_smt(
+    checked: &CheckedContract,
+    wasm: &[u8],
+    indices: &HashMap<String, u32>,
+) -> (String, Vec<ProofObligation>) {
+    let helpers = Helpers::decode(wasm, checked, indices).expect("codegen validated this module");
     let mut script = String::new();
     let mut obligations = Vec::new();
     let _ = writeln!(
@@ -447,62 +674,8 @@ pub fn generate_smt(checked: &CheckedContract) -> (String, Vec<ProofObligation>)
     let _ = writeln!(script, "(set-logic QF_NIA)\n");
 
     for func in &checked.contract.functions {
-        if func.opcode.is_none()
-            || !func.ensures.is_empty()
-            || checked.info.handlers_with_proofs.contains(&func.name)
-            || handler_calls_constrained_helper(checked, func)
-        {
-            SmtEnv::new(checked, func, &mut script, &mut obligations).generate();
-        }
+        SmtEnv::new(checked, &helpers, func, &mut script, &mut obligations).generate();
     }
 
     (script, obligations)
-}
-
-fn handler_calls_constrained_helper(checked: &CheckedContract, func: &FnDef) -> bool {
-    fn block_calls(checked: &CheckedContract, b: &Block) -> bool {
-        for s in &b.stmts {
-            let hit = match s {
-                Stmt::Let { value, .. }
-                | Stmt::StorageSet { value, .. }
-                | Stmt::Expr { expr: value, .. } => expr_calls(checked, value),
-                Stmt::Require { cond, .. } | Stmt::Prove { cond, .. } => expr_calls(checked, cond),
-                Stmt::TransferSelf { amount, .. } => expr_calls(checked, amount),
-                Stmt::Return { value: Some(v), .. } => expr_calls(checked, v),
-                Stmt::Return { value: None, .. } => false,
-            };
-            if hit {
-                return true;
-            }
-        }
-        b.tail.as_deref().is_some_and(|t| expr_calls(checked, t))
-    }
-    fn expr_calls(checked: &CheckedContract, e: &Expr) -> bool {
-        match e {
-            Expr::Unary { expr, .. } => expr_calls(checked, expr),
-            Expr::Binary { lhs, rhs, .. } => expr_calls(checked, lhs) || expr_calls(checked, rhs),
-            Expr::If {
-                cond,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                expr_calls(checked, cond)
-                    || block_calls(checked, then_branch)
-                    || else_branch
-                        .as_ref()
-                        .is_some_and(|eb| block_calls(checked, eb))
-            }
-            Expr::Call { name, args, .. } => {
-                let callee_has_req = checked
-                    .contract
-                    .functions
-                    .iter()
-                    .any(|f| &f.name == name && !f.requires.is_empty());
-                callee_has_req || args.iter().any(|a| expr_calls(checked, a))
-            }
-            _ => false,
-        }
-    }
-    block_calls(checked, &func.body)
 }

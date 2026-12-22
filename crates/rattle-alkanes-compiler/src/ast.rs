@@ -122,6 +122,8 @@ pub struct Contract {
     pub name: String,
     pub storage: Vec<StorageField>,
     pub consts: Vec<ConstDef>,
+    /// Rules every opcode handler must satisfy, such as payout conservation.
+    pub ensures: Vec<Expr>,
     pub functions: Vec<FnDef>,
     pub span: Span,
 }
@@ -233,6 +235,14 @@ pub enum Expr {
         span: Span,
     },
     BlockHeight(Span),
+    /// `old(field)`: a scalar field's value when the call started. Spec only.
+    Old {
+        field: String,
+        span: Span,
+    },
+    /// `transferred_self()`: this contract's own tokens paid out so far by
+    /// `transfer_self` in this call. Spec only.
+    TransferredSelf(Span),
     StorageGet {
         field: String,
         span: Span,
@@ -278,6 +288,8 @@ impl Expr {
             | Expr::If { span: s, .. }
             | Expr::Call { span: s, .. }
             | Expr::BlockHeight(s)
+            | Expr::Old { span: s, .. }
+            | Expr::TransferredSelf(s)
             | Expr::StorageGet { span: s, .. }
             | Expr::StorageIsEmpty { span: s, .. }
             | Expr::PoolSeed { span: s, .. }
