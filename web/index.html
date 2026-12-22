@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rattle Alkanes · Bitcoin contract explorer</title>
-  <meta name="description" content="Write Bitcoin Alkanes contracts in Rattle, check invariants with Z3 and run WebAssembly in your browser. For test assets only.">
+  <meta name="description" content="Write Bitcoin Alkanes contracts, check their rules with Z3 and run WebAssembly in your browser. For test assets only.">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -34,7 +34,7 @@
       <div>
         <div class="eyebrow">Bitcoin / Alkanes</div>
         <h1>Build Bitcoin contracts<span>.</span></h1>
-        <p>Write rules in Rattle, check the math with Z3 and run the compiled contract in your browser. Use test assets only.</p>
+        <p>Write a contract and its rules in <code>ra</code>, a small language inspired by Rattle. Check the math with Z3 and run the result in your browser. Use test assets only.</p>
         <div class="row actions">
           <a class="button primary" href="#compile">Open compiler studio &nbsp; →</a>
           <a class="button" href="#verify">Verify bytecode</a>
@@ -63,7 +63,7 @@
         </g>
       </svg>
     </div>
-    <ol class="pipeline panel" aria-label="From Rattle source to verified bytes">
+    <ol class="pipeline panel" aria-label="From source to verified bytes">
       <li><span>01</span><div><b>Write .rt invariants</b><p>Set rules for every valid call.</p></div></li>
       <li><span>02</span><div><b>Prove math with Z3</b><p>Look for inputs that break a rule.</p></div></li>
       <li><span>03</span><div><b>Compile to Alkanes WASM</b><p>Verify byte-for-byte. AMM starter ~1.4 KB gzip.</p></div></li>
@@ -83,10 +83,10 @@
         <section>
           <h3>Checks available today</h3>
           <ul>
-            <li><b>Z3 mathematical invariants</b><p>Models cover supply, swaps and liquidity. Only the first AMM has a recorded proof of its compiled quote arithmetic.</p></li>
+            <li><b>Z3 mathematical invariants</b><p>Models cover supply, swaps and liquidity. The compiled code of the reference contracts is tested, not proved. Contracts you compile with <code>ra</code> also get a proof for every compiled helper.</p></li>
             <li><b>Deterministic builds</b><p>Rebuilding a starter with the same compiler reproduces its WASM bytes. Reference files have separate SHA-256 manifests.</p></li>
             <li><b>Static WASM checks</b><p>Local checks cover module structure, host imports and memory limits. They cannot guarantee correct runtime behavior.</p></li>
-            <li><b>Host tests and regtest replay</b><p>All three have host tests. RT21 and the first AMM also passed Bitcoin block replays. AMM v2 still needs a replay.</p></li>
+            <li><b>Host tests and regtest replay</b><p>Both reference contracts have host tests and passed a Bitcoin block replay through a local indexer.</p></li>
           </ul>
         </section>
         <section>
@@ -101,7 +101,7 @@
       </div>
       <div class="model-check">
         <button id="runModels">Check all models with Z3</button>
-        <p id="modelSummary" class="small" role="status">Run the three reference models. This updates the contract cards above.</p>
+        <p id="modelSummary" class="small" role="status">Run both reference models. This updates the contract cards above.</p>
       </div>
     </section>
     <section class="panel estimator">

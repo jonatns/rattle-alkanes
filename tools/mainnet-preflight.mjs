@@ -12,14 +12,12 @@ import { runZ3 } from '../mcp/prove.mjs';
 
 // A missing build must fail the gate, so don't discover releases by listing dist/.
 const releases = [
-  { name: 'RT21 Token', path: 'dist/rt21.wasm', overhead: 299,
-    model: 'mcp/supply.smt2', unsat: 3, sat: 0 },
-  { name: 'Constant-Product AMM v1', path: 'amm/dist/amm.wasm', overhead: 435,
-    model: 'amm/math/quote.smt2', unsat: 8, sat: 1 },
-  { name: 'AMM v2 (u112 + LP)', path: 'amm-v2/dist/amm_v2.wasm', overhead: 435, limbs: true,
-    model: 'amm-v2/math/amm_v2.smt2', unsat: 19, sat: 3 },
+  { name: 'RT21 Token', path: 'contracts/token/dist/rt21.wasm', overhead: 299,
+    model: 'contracts/token/math/supply.smt2', unsat: 3, sat: 0 },
+  { name: 'Constant-Product AMM', path: 'contracts/amm/dist/amm.wasm', overhead: 436, limbs: true,
+    model: 'contracts/amm/math/amm.smt2', unsat: 19, sat: 3 },
 ];
-const limbsPath = 'amm-v2/math/limbs.smt2';
+const limbsPath = 'contracts/amm/math/limbs.smt2';
 const z3 = process.env.Z3 || (existsSync('/opt/homebrew/bin/z3') ? '/opt/homebrew/bin/z3' : 'z3');
 const rates = [1, 2, 5, 10, 25, 50];
 const blockers = [
@@ -123,11 +121,10 @@ function instruction(body) {
   throw Error(`Unsupported WASM opcode 0x${op.toString(16)}`);
 }
 
-// Only these exact legacy releases omit a declared max. Their module-owned
-// page cannot grow under the six allowed host calls or the instructions above.
+// Only this exact release omits a declared max. Its module-owned page cannot
+// grow under the six allowed host calls or the instructions above.
 const legacyOnePage = new Set([
   'ef1293dacdaa51b5b10bc71c44ffe50606f4e6880b2863e51245538cb7e3ebe3',
-  '82f9e67e6dcf962109bbeedc10aed884554c07012dbe2b2c50947c930f7d8511',
 ]);
 
 export function scanWasm(input) {

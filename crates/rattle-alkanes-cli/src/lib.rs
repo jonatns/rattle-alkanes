@@ -25,7 +25,7 @@ use rattle_alkanes_vm::{AlkaneId, AlkaneTransfer, AlkaneVm, CallRequest, decode_
 #[command(
     name = "ra",
     version,
-    about = "Rattle Alkanes — formally verified Bitcoin Alkanes smart contract toolchain"
+    about = "Compile and check Bitcoin Alkanes contracts written in a small Rattle-inspired language"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -34,7 +34,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Scaffold a new Rattle Alkanes contract project
+    /// Create a new contract project
     New {
         /// Target directory to create
         dir: PathBuf,
@@ -233,11 +233,7 @@ fn cmd_new(dir: &Path, template_id: &str) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
 
-    println!(
-        "Created Rattle Alkanes project `{}` ({})",
-        dir.display(),
-        tmpl.title
-    );
+    println!("Created project `{}` ({})", dir.display(), tmpl.title);
     println!("  src/main.rt");
     println!("  rattle-alkane.toml");
     println!("\nNext steps:");
@@ -315,6 +311,9 @@ fn cmd_build(dir: &Path) -> Result<CompileOutput, String> {
     Ok(out)
 }
 
+/// Milliseconds per claim. A claim that runs out is `unknown`, never proved.
+const CLAIM_TIMEOUT: &str = "-t:20000";
+
 pub fn run_z3_on_smt(smt2: &str, obligations: &[ProofObligation]) -> Result<ProofReport, String> {
     let version_out = Command::new("z3")
         .arg("--version")
@@ -328,8 +327,7 @@ pub fn run_z3_on_smt(smt2: &str, obligations: &[ProofObligation]) -> Result<Proo
         .to_string();
 
     let mut child = Command::new("z3")
-        .arg("-in")
-        .arg("-smt2")
+        .args(["-in", "-smt2", CLAIM_TIMEOUT])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

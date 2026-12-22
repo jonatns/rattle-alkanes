@@ -6,7 +6,7 @@ use rattle_alkanes_compiler::{all_templates, compile, format_source};
 use rattle_alkanes_vm::{AlkaneId, AlkaneTransfer, AlkaneVm, CallRequest, decode_u128_le};
 
 #[test]
-fn p0_1_all_templates_and_amm_v2_permit_512_page_indexer_growth() {
+fn p0_1_templates_and_reference_contracts_permit_512_page_indexer_growth() {
     for tmpl in all_templates() {
         let out = compile(tmpl.source).unwrap();
         assert!(
@@ -25,9 +25,8 @@ fn p0_1_all_templates_and_amm_v2_permit_512_page_indexer_growth() {
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for rel in [
-        "dist/rt21.wasm",
-        "amm/dist/amm.wasm",
-        "amm-v2/dist/amm_v2.wasm",
+        "contracts/token/dist/rt21.wasm",
+        "contracts/amm/dist/amm.wasm",
     ] {
         let bytes = std::fs::read(root.join(rel)).unwrap();
         let vm = AlkaneVm::new(&bytes).unwrap();

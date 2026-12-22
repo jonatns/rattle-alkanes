@@ -87,6 +87,8 @@ alkane AspaneToken {
     const CAP_MINTS: u64 = 21000;
     const MAX_SUPPLY: u64 = 2100000000000000;
 
+    ensures { transferred_self() == supply - old(supply) }
+
     fn next_supply(s: u64) -> u64
         requires { s <= MAX_SUPPLY }
         requires { s % MINT_AMOUNT == 0 }

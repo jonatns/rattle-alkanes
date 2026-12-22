@@ -1,4 +1,4 @@
-//! Pure-Rust Rattle-to-Alkanes compiler library.
+//! Compiler from the Rattle-inspired `ra` language to Alkanes WebAssembly.
 //!
 //! Compiles `.rt` contracts directly to validated Alkanes WebAssembly bytecode,
 //! synthesizes Z3 `QF_NIA` `.smt2` proof obligations from `requires`/`ensures`/`prove!`,
@@ -10,6 +10,7 @@ pub mod audit;
 pub mod check;
 pub mod client;
 pub mod codegen;
+mod compiled;
 pub mod fmt;
 pub mod lexer;
 pub mod parser;
@@ -44,8 +45,14 @@ pub struct CompileOutput {
 pub fn compile(source: &str) -> Result<CompileOutput, Diagnostic> {
     let contract = parser::parse(source)?;
     let checked = check::check(contract)?;
-    let (smt2, obligations) = smt::generate_smt(&checked);
-    let (wasm, abi, abi_json, audit) = codegen::emit_audited_wasm(&checked)?;
+    let codegen::Emitted {
+        wasm,
+        abi,
+        abi_json,
+        audit,
+        helpers,
+    } = codegen::emit_audited_wasm(&checked)?;
+    let (smt2, obligations) = smt::generate_smt(&checked, &wasm, &helpers);
     let client_ts = client::generate_client_ts(&checked.contract);
 
     let mut hasher = Sha256::new();

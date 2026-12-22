@@ -122,6 +122,7 @@ impl Parser {
 
         let mut storage = Vec::new();
         let mut consts = Vec::new();
+        let mut ensures = Vec::new();
         let mut functions = Vec::new();
 
         while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
@@ -132,6 +133,7 @@ impl Parser {
                 TokenKind::Const => {
                     consts.push(self.parse_const_def()?);
                 }
+                TokenKind::Ensures => ensures.push(self.parse_ensures()?),
                 TokenKind::Hash | TokenKind::Pub | TokenKind::Fn => {
                     functions.push(self.parse_fn_def()?);
                 }
@@ -142,7 +144,7 @@ impl Parser {
                         format!("unexpected token `{:?}` inside alkane `{name}`", tok.kind),
                     )
                     .with_suggestion(
-                        "expected `storage { ... }`, `const ...`, or a function definition",
+                        "expected `storage { ... }`, `const ...`, `ensures { ... }`, or a function definition",
                     ));
                 }
             }
@@ -156,6 +158,7 @@ impl Parser {
             name,
             storage,
             consts,
+            ensures,
             functions,
             span: start,
         })
@@ -293,10 +296,8 @@ impl Parser {
                 self.expect(&TokenKind::LBrace, "`{`")?;
                 requires.push(self.parse_expr()?);
                 self.expect(&TokenKind::RBrace, "`}`")?;
-            } else if self.eat(&TokenKind::Ensures) {
-                self.expect(&TokenKind::LBrace, "`{`")?;
-                ensures.push(self.parse_expr()?);
-                self.expect(&TokenKind::RBrace, "`}`")?;
+            } else if self.peek().kind == TokenKind::Ensures {
+                ensures.push(self.parse_ensures()?);
             } else {
                 break;
             }
@@ -319,6 +320,14 @@ impl Parser {
                 fn_span
             },
         })
+    }
+
+    fn parse_ensures(&mut self) -> Result<Expr, Diagnostic> {
+        self.expect(&TokenKind::Ensures, "`ensures`")?;
+        self.expect(&TokenKind::LBrace, "`{`")?;
+        let rule = self.parse_expr()?;
+        self.expect(&TokenKind::RBrace, "`}`")?;
+        Ok(rule)
     }
 
     fn parse_type(&mut self) -> Result<Type, Diagnostic> {
@@ -777,20 +786,25 @@ impl Parser {
                         }
                     }
                     self.expect(&TokenKind::RParen, "`)`")?;
-                    if name == "block_height" {
-                        if !args.is_empty() {
-                            return Err(Diagnostic::new(
-                                tok.span,
-                                "`block_height()` takes no arguments",
-                            ));
-                        }
-                        return Ok(Expr::BlockHeight(tok.span));
+                    let span = tok.span;
+                    match name.as_str() {
+                        "block_height" | "transferred_self" if !args.is_empty() => Err(
+                            Diagnostic::new(span, format!("`{name}()` takes no arguments")),
+                        ),
+                        "block_height" => Ok(Expr::BlockHeight(span)),
+                        "transferred_self" => Ok(Expr::TransferredSelf(span)),
+                        "old" => match args.as_slice() {
+                            [Expr::Ident(field, _)] => Ok(Expr::Old {
+                                field: field.clone(),
+                                span,
+                            }),
+                            _ => Err(Diagnostic::new(
+                                span,
+                                "`old(...)` takes the name of one storage field",
+                            )),
+                        },
+                        _ => Ok(Expr::Call { name, args, span }),
                     }
-                    Ok(Expr::Call {
-                        name,
-                        args,
-                        span: tok.span,
-                    })
                 } else {
                     Ok(Expr::Ident(name, tok.span))
                 }

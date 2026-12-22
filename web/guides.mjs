@@ -9,21 +9,7 @@ export const models = {
       'With less than one mint left, supply stays unchanged.',
     ],
   },
-  'constant-product-amm': {
-    scope: 'The model checks the 0.30% fee, rounded payout and reserves. The final control intentionally rounds up.',
-    claims: [
-      'The divisor is positive and the exact quote is smaller than the output reserve.',
-      'Division rounds down. An input worth less than one output unit pays zero.',
-      'A swap can reduce the output reserve but can never empty it.',
-      'After fees, the reserve product meets the required minimum. The division remainder explains the difference.',
-      'Paying even one more unit would violate the fee rule.',
-      'Keeping the fee makes the product of the two reserves grow.',
-      'For bounded reserves, quoting and updating the pool fit in unsigned 64-bit integers.',
-      'The products used to check the fee and rounding rules also fit in 64 bits.',
-      'Rounding a payout up from 9 to 10 can shrink the reserve product. Z3 should find this bug.',
-    ],
-  },
-  'amm-v2': {
+  amm: {
     scope: 'These integer claims cover swaps, liquidity shares and accounting. The hand-written WASM assembly is separate. The last three controls model faulty pool rules.',
     claims: [
       'The initial reserve product fits in the available bits and its square root is in the search range.',
@@ -62,7 +48,7 @@ export const starters = {
       'next_count.ensures.1': 'An increment must add exactly the amount requested.',
       'next_count.ensures.2': 'The result must stay at or below the counter cap.',
       'initialize.ensures.1': 'Initialization must set the count to zero.',
-      'increment.prove.1': 'An increment must raise the count without exceeding the cap.',
+      'increment.prove.3': 'An increment must raise the count without exceeding the cap.',
       'increment.ensures.1': 'The stored count must stay within the cap after an increment.',
       'decrement.ensures.1': 'The stored count must stay within the cap after a decrement.',
     },
@@ -78,8 +64,9 @@ export const starters = {
       'next_supply.ensures.3': 'Below the cap, minting must add exactly 1,000 tokens.',
       'next_supply.ensures.4': 'At the cap, the next supply must equal the current supply.',
       'initialize.ensures.1': 'Initialization must set supply to zero.',
-      'mint.prove.1': 'The new supply must fit within the cap before it is stored.',
+      'mint.prove.3': 'The new supply must fit within the cap before it is stored.',
       'mint.ensures.1': 'After minting, stored supply must stay within the cap.',
+      'mint.contract_ensures.1': 'The tokens paid out must equal the increase in recorded supply.',
     },
   },
   amm: {
@@ -93,6 +80,7 @@ export const starters = {
       'quote_math.ensures.1': 'The quote must leave some of the output asset in the pool.',
       'quote_math.ensures.2': 'The payout must preserve the minimum reserve product after fees.',
       'quote_math.ensures.3': 'Paying one more unit would violate the fee rule.',
+      'swap.pool_product.3': 'A swap must never shrink the product of the two reserves.',
     },
   },
 };

@@ -40,6 +40,13 @@ pub fn format_contract(contract: &Contract) -> String {
         }
     }
 
+    if !contract.ensures.is_empty() {
+        out.push('\n');
+        for rule in &contract.ensures {
+            let _ = writeln!(out, "    ensures {{ {} }}", fmt_expr(rule));
+        }
+    }
+
     for func in &contract.functions {
         out.push('\n');
         format_fn(&mut out, func);
@@ -183,6 +190,8 @@ fn fmt_expr(expr: &Expr) -> String {
             format!("{name}({})", rendered.join(", "))
         }
         Expr::BlockHeight(_) => "block_height()".into(),
+        Expr::Old { field, .. } => format!("old({field})"),
+        Expr::TransferredSelf(_) => "transferred_self()".into(),
         Expr::StorageGet { field, .. } => format!("storage::get({field})"),
         Expr::StorageIsEmpty { field, .. } => format!("storage::is_empty({field})"),
         Expr::PoolSeed {

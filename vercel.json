@@ -8,7 +8,7 @@
     "api/*.mjs": {
       "maxDuration": 30,
       "memory": 1024,
-      "includeFiles": "{dist/**,amm/dist/**,amm/math/**,amm/contract/**,amm/records/**,amm-v2/dist/**,amm-v2/math/**,amm-v2/contract/**,amm-v2/README.md,contract/**,records/**,mcp/**,api/node_modules/z3-solver/**}"
+      "includeFiles": "{contracts/token/**,contracts/amm/**,mcp/**,api/node_modules/z3-solver/**}"
     }
   },
   "rewrites": [

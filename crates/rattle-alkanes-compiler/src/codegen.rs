@@ -18,7 +18,7 @@ use crate::ast::*;
 use crate::audit::{SecurityAudit, audit_wasm};
 use crate::check::CheckedContract;
 
-const PURE_ERR_PTR: u32 = 4;
+pub(crate) const PURE_ERR_PTR: u32 = 4;
 const REPLY_LEN_PTR: u32 = 252;
 const REPLY_PTR: u32 = 256;
 const MIN_REPLY_LEN: u32 = 768;
@@ -294,14 +294,16 @@ fn collect_error_strings(checked: &CheckedContract) -> impl Iterator<Item = Stri
     errors.into_iter()
 }
 
-pub fn emit_wasm(checked: &CheckedContract) -> Result<(Vec<u8>, ContractAbi, String), Diagnostic> {
-    let (wasm, abi, json, _) = emit_audited_wasm(checked)?;
-    Ok((wasm, abi, json))
+pub(crate) struct Emitted {
+    pub wasm: Vec<u8>,
+    pub abi: ContractAbi,
+    pub abi_json: String,
+    pub audit: SecurityAudit,
+    /// Function index of each pure helper in `wasm`.
+    pub helpers: HashMap<String, u32>,
 }
 
-pub(crate) fn emit_audited_wasm(
-    checked: &CheckedContract,
-) -> Result<(Vec<u8>, ContractAbi, String, SecurityAudit), Diagnostic> {
+pub(crate) fn emit_audited_wasm(checked: &CheckedContract) -> Result<Emitted, Diagnostic> {
     let abi = build_abi(&checked.contract);
     let abi_json = serde_json::to_string(&abi).map_err(|e| {
         Diagnostic::new(
@@ -561,7 +563,13 @@ pub(crate) fn emit_audited_wasm(
             ),
         ));
     }
-    Ok((wasm, abi, abi_json, audit))
+    Ok(Emitted {
+        wasm,
+        abi,
+        abi_json,
+        audit,
+        helpers: ctx.pure_fn_indices,
+    })
 }
 
 fn emit_meta(ctx: &CodegenCtx) -> Function {
@@ -724,7 +732,10 @@ struct Scope {
 impl Scope {
     fn expr_type(&self, ctx: &CodegenCtx, expr: &Expr) -> Type {
         match expr {
-            Expr::Int(_, _) | Expr::BlockHeight(_) => Type::U64,
+            Expr::Int(_, _)
+            | Expr::BlockHeight(_)
+            | Expr::Old { .. }
+            | Expr::TransferredSelf(_) => Type::U64,
             Expr::Bool(_, _) => Type::Bool,
             Expr::Ident(n, _) => {
                 if let Some((_, ty)) = self.locals.get(n) {
@@ -1352,6 +1363,12 @@ fn emit_expr(
             let ret_ty = ctx.checked.fn_sigs[name].1;
             e.emit(I::Call(target));
             emit_propagate_pure_err(ctx, e, scope, ret_ty);
+        }
+        Expr::Old { span, .. } | Expr::TransferredSelf(span) => {
+            return Err(Diagnostic::new(
+                *span,
+                "rule vocabulary has no runtime value",
+            ));
         }
         Expr::BlockHeight(_) => {
             // alloc_zero_buffer embeds the 4-byte LE capacity (8) at ptr - 4.

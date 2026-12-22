@@ -20,12 +20,12 @@ pub(crate) struct CheckedInfo {
     pub types: HashMap<usize, Type>,
     pub uses_height: bool,
     pub errors: BTreeSet<String>,
-    pub handlers_with_proofs: HashSet<String>,
 }
 
 struct FunctionContext<'a> {
     func: &'a FnDef,
     info: &'a mut CheckedInfo,
+    in_ensures: bool,
 }
 
 pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
@@ -64,10 +64,10 @@ pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
     let mut fn_sigs = HashMap::new();
     let mut opcodes = HashSet::new();
     for func in &contract.functions {
-        if func.name == "block_height" {
+        if ["block_height", "old", "transferred_self"].contains(&func.name.as_str()) {
             return Err(Diagnostic::new(
                 func.span,
-                "`block_height` is a reserved intrinsic",
+                format!("`{}` is a reserved intrinsic", func.name),
             ));
         }
         if let Some(op) = func.opcode {
@@ -108,6 +108,14 @@ pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
                             "opcode parameter `{pname}` must have type `u64`, found `{}`",
                             pty.rt_name()
                         ),
+                    ));
+                }
+                // Rules name storage fields directly, so a parameter with the
+                // same name would silently change what a rule talks about.
+                if storage_by_name.contains_key(pname) {
+                    return Err(Diagnostic::new(
+                        *pspan,
+                        format!("opcode parameter `{pname}` has the same name as a storage field"),
                     ));
                 }
             }
@@ -185,7 +193,11 @@ fn check_function(
     func: &FnDef,
     info: &mut CheckedInfo,
 ) -> Result<(), Diagnostic> {
-    let state = &mut FunctionContext { func, info };
+    let state = &mut FunctionContext {
+        func,
+        info,
+        in_ensures: false,
+    };
     let mut env: HashMap<String, Type> = HashMap::new();
     for name in ctx.consts_by_name.keys() {
         env.insert(name.clone(), Type::U64);
@@ -200,12 +212,12 @@ fn check_function(
     }
 
     // Check requires/ensures clauses (allow scalar storage names in spec context + `result` in ensures).
+    let fields = ctx.contract.storage.iter();
+    let scalars = fields
+        .filter(|field| field.ty == StorageType::U64)
+        .map(|field| (field.name.clone(), Type::U64));
     let mut spec_env = env.clone();
-    for field in &ctx.contract.storage {
-        if field.ty == StorageType::U64 {
-            spec_env.insert(field.name.clone(), Type::U64);
-        }
-    }
+    spec_env.extend(scalars.clone());
     if func.opcode.is_some() && !func.requires.is_empty() {
         state.info.errors.insert("precondition failed".to_string());
     }
@@ -222,15 +234,27 @@ fn check_function(
     if func.ret != Type::Void {
         ensures_env.insert("result".into(), func.ret);
     }
-    for ens in &func.ensures {
-        let ty = check_expr(ctx, ens, &ensures_env, state, true)?;
-        if ty != Type::Bool {
+    state.in_ensures = true;
+    let mut rules: Vec<_> = func.ensures.iter().map(|e| (e, &ensures_env)).collect();
+    // Contract rules hold for every opcode, so they see only shared names.
+    let contract_env = ctx
+        .consts_by_name
+        .keys()
+        .map(|name| (name.clone(), Type::U64))
+        .chain(scalars)
+        .collect();
+    if func.opcode.is_some() {
+        rules.extend(ctx.contract.ensures.iter().map(|e| (e, &contract_env)));
+    }
+    for (rule, names) in rules {
+        if check_expr(ctx, rule, names, state, true)? != Type::Bool {
             return Err(Diagnostic::new(
-                ens.span(),
+                rule.span(),
                 "ensures clause must evaluate to `bool`",
             ));
         }
     }
+    state.in_ensures = false;
 
     let is_pure = func.opcode.is_none();
     let body_ty = check_block(ctx, &func.body, &env, state, is_pure)?;
@@ -294,12 +318,6 @@ fn check_block(
                 }
             }
             Stmt::Prove { cond, .. } => {
-                if state.func.opcode.is_some() {
-                    state
-                        .info
-                        .handlers_with_proofs
-                        .insert(state.func.name.clone());
-                }
                 let ty = check_expr(ctx, cond, &local_env, state, true)?;
                 if ty != Type::Bool {
                     return Err(Diagnostic::new(
@@ -540,6 +558,26 @@ fn check_expr(
             }
             Ok(Type::U64)
         }
+        Expr::Old { span, .. } | Expr::TransferredSelf(span)
+            if !state.in_ensures || state.func.opcode.is_none() =>
+        {
+            Err(Diagnostic::new(
+                *span,
+                "`old(...)` and `transferred_self()` are only allowed in `ensures` rules for opcodes",
+            ))
+        }
+        Expr::TransferredSelf(_) => Ok(Type::U64),
+        Expr::Old { field, span } => match ctx.storage_by_name.get(field).map(|f| f.ty) {
+            Some(StorageType::U64) => Ok(Type::U64),
+            Some(_) => Err(Diagnostic::new(
+                *span,
+                "`old(...)` only supports `u64` fields",
+            )),
+            None => Err(Diagnostic::new(
+                *span,
+                format!("unknown storage field `{field}`"),
+            )),
+        },
         Expr::StorageGet { field, span } => {
             if is_pure {
                 return Err(Diagnostic::new(

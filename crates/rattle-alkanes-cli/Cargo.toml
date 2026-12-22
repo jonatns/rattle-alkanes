@@ -1,6 +1,6 @@
 [package]
 name = "rattle-alkanes-cli"
-description = "Installable Rattle Alkanes CLI (ra): new, build, prove, test, audit, deploy-plan, verify, client, fmt, doctor, mcp"
+description = "The ra command line for Alkanes contracts: new, build, prove, test, audit, deploy-plan, verify, client, fmt, doctor, mcp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
