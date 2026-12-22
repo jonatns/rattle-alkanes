@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-PATH="$PWD/../amm/node_modules/.bin:$PATH"
+PATH="$PWD/../node_modules/.bin:$PATH"
 export PATH
 mkdir -p dist
 tmp=$(mktemp -d "$PWD/dist/.build.XXXXXX")

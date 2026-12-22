@@ -62,7 +62,7 @@ export const starters = {
       'next_count.ensures.1': 'An increment must add exactly the amount requested.',
       'next_count.ensures.2': 'The result must stay at or below the counter cap.',
       'initialize.ensures.1': 'Initialization must set the count to zero.',
-      'increment.prove.1': 'An increment must raise the count without exceeding the cap.',
+      'increment.prove.3': 'An increment must raise the count without exceeding the cap.',
       'increment.ensures.1': 'The stored count must stay within the cap after an increment.',
       'decrement.ensures.1': 'The stored count must stay within the cap after a decrement.',
     },
@@ -78,8 +78,9 @@ export const starters = {
       'next_supply.ensures.3': 'Below the cap, minting must add exactly 1,000 tokens.',
       'next_supply.ensures.4': 'At the cap, the next supply must equal the current supply.',
       'initialize.ensures.1': 'Initialization must set supply to zero.',
-      'mint.prove.1': 'The new supply must fit within the cap before it is stored.',
+      'mint.prove.3': 'The new supply must fit within the cap before it is stored.',
       'mint.ensures.1': 'After minting, stored supply must stay within the cap.',
+      'mint.contract_ensures.1': 'The tokens paid out must equal the increase in recorded supply.',
     },
   },
   amm: {
@@ -93,6 +94,7 @@ export const starters = {
       'quote_math.ensures.1': 'The quote must leave some of the output asset in the pool.',
       'quote_math.ensures.2': 'The payout must preserve the minimum reserve product after fees.',
       'quote_math.ensures.3': 'Paying one more unit would violate the fee rule.',
+      'swap.pool_product.3': 'A swap must never shrink the product of the two reserves.',
     },
   },
 };

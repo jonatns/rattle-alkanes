@@ -28,7 +28,7 @@ Use Node.js 24, npm, Bash on Linux and, for a new local deployment, Bitcoin Core
     npm run regtest
     npm test
 
-The first test can replay the supplied deployment without Bitcoin Core. The regtest command creates its own wallet and mines a commit, reveal and mint locally. It cannot use public coins. npm test checks the resulting block replay and every allowed mint. The local ID 2:1 is only a test result. See README.md for the test environment and scope of the Rattle proof.
+The first test can replay the supplied deployment without Bitcoin Core. The regtest command creates its own wallet and mines a commit, reveal and mint locally. It cannot use public coins. npm test checks the resulting block replay and every allowed mint. The local ID 2:1 is only a test result. See [docs/RT21.md](docs/RT21.md) for the test environment and scope of the Rattle proof.
 
 ## 2. Prepare a deployment without broadcasting
 

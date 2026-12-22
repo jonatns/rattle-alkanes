@@ -6,8 +6,8 @@ const assert = require('node:assert/strict');
 const btc = require('bitcoinjs-lib');
 const { tapleafHash } = require('bitcoinjs-lib/src/payments/bip341');
 const ecc = require('tiny-secp256k1');
-const { Engine, u128, prefix, supplyKey, seqKey } = require('./engine.cjs');
-const { varints, envelope, runestone } = require('../tools/protocol.cjs');
+const { Engine, u128, prefix, supplyKey, seqKey } = require('../../tests/engine.cjs');
+const { varints, envelope, runestone } = require('../../tools/protocol.cjs');
 btc.initEccLib(ecc);
 
 const INDEX_START = 880000; // Enable Alkanes for the mainnet-configured local indexer.

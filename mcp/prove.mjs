@@ -48,22 +48,15 @@ function parse(source, builtin) {
   return { commands, labels };
 }
 
-export function runZ3(source, builtin) {
+// Every solver entry point, local or hosted, must go through this filter.
+export function prepareSmt(source, builtin) {
   if (typeof source !== 'string' || Buffer.byteLength(source) > 65536 || source.includes('\0'))
     throw Error('Expected an SMT2 string up to 64 KiB');
   const { commands, labels } = parse(source.replace(/\r\n?/g, '\n'), builtin);
-  const z3 = process.env.Z3 || (existsSync('/opt/homebrew/bin/z3') ? '/opt/homebrew/bin/z3' : 'z3');
-  let output;
-  try {
-    output = execFileSync(z3, ['-in', '-smt2', '-memory:256', '-t:3000'], {
-      input: commands.join('\n'), encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL',
-      maxBuffer: 128 * 1024, stdio: 'pipe',
-    });
-  } catch (e) {
-    if (e.code === 'ENOENT') throw Error('Install Z3 or set Z3 to its executable path');
-    if (e.code === 'ETIMEDOUT') throw Error('Z3 exceeded the 5 second timeout');
-    throw Error('Z3 failed: ' + String(e.stdout || e.stderr || e.message).slice(0, 500));
-  }
+  return { script: commands.join('\n'), labels };
+}
+
+export function readClaims(output, labels, builtin) {
   const verdicts = output.match(/^(?:unsat|sat|unknown)$/gm) ?? [];
   if (verdicts.length !== labels.length || /^\(error/m.test(output)) throw Error('Incomplete Z3 response');
   return labels.map((claim, i) => {
@@ -72,4 +65,21 @@ export function runZ3(source, builtin) {
     const expected = /expect sat|^control:/i.test(claim) ? 'sat' : 'unsat';
     return { claim, verdict, expected, passed: verdict === expected };
   });
+}
+
+export function runZ3(source, builtin) {
+  const { script, labels } = prepareSmt(source, builtin);
+  const z3 = process.env.Z3 || (existsSync('/opt/homebrew/bin/z3') ? '/opt/homebrew/bin/z3' : 'z3');
+  let output;
+  try {
+    output = execFileSync(z3, ['-in', '-smt2', '-memory:256', '-t:3000'], {
+      input: script, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL',
+      maxBuffer: 128 * 1024, stdio: 'pipe',
+    });
+  } catch (e) {
+    if (e.code === 'ENOENT') throw Error('Install Z3 or set Z3 to its executable path');
+    if (e.code === 'ETIMEDOUT') throw Error('Z3 exceeded the 5 second timeout');
+    throw Error('Z3 failed: ' + String(e.stdout || e.stderr || e.message).slice(0, 500));
+  }
+  return readClaims(output, labels, builtin);
 }

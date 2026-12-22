@@ -47,7 +47,7 @@ export const tools = [
   },
 ];
 
-function decode(s, format) {
+export function decode(s, format) {
   if (typeof s !== 'string') throw Error('Expected encoded WASM string');
   s = s.replace(/\s/g, '');
   if (format === 'hex') s = s.replace(/^0x/i, '');
@@ -83,27 +83,25 @@ function execute(bytes, call, self) {
   return result.value;
 }
 
-function inspect(bytes) {
+function inspect(bytes, readMeta) {
   const summary = { sha256: sha256(bytes), raw_bytes: bytes.length, gzip_bytes: gzipBytes(bytes) };
   try {
-    return { ...summary, abi: execute(bytes), meta_error: null };
+    return { ...summary, abi: readMeta(bytes), meta_error: null };
   } catch (e) {
     return { ...summary, abi: null, meta_error: e.message };
   }
 }
 
-function compare(args, http) {
-  const ref = args.reference !== undefined ? wasm(args.reference) : decode(args.reference_base64, 'base64');
-  const bytes = args.target_path !== undefined ? localWasm(args.target_path, http)
-    : args.target_hex !== undefined ? decode(args.target_hex, 'hex') : decode(args.target_base64, 'base64');
+// Each reader runs `__meta` under the limits its caller needs for those bytes.
+export function compareBytes(ref, bytes, readReferenceMeta, readTargetMeta) {
   const match = ref.equals(bytes);
   let offset = null;
   if (!match) {
     offset = 0;
     while (ref[offset] === bytes[offset]) offset++;
   }
-  const reference = inspect(ref);
-  const target = match ? reference : inspect(bytes);
+  const reference = inspect(ref, readReferenceMeta);
+  const target = match ? reference : inspect(bytes, readTargetMeta);
   return {
     match, sha256_match: reference.sha256 === target.sha256, first_diff_offset: offset,
     abi_match: !!reference.abi && isDeepStrictEqual(reference.abi, target.abi), reference, target,
@@ -111,8 +109,16 @@ function compare(args, http) {
   };
 }
 
-export function callTool(tool, args = {}, { http = false } = {}) {
-  const schema = tools.find(t => t.name === tool)?.inputSchema;
+function compare(args, http) {
+  const ref = args.reference !== undefined ? wasm(args.reference) : decode(args.reference_base64, 'base64');
+  const bytes = args.target_path !== undefined ? localWasm(args.target_path, http)
+    : args.target_hex !== undefined ? decode(args.target_hex, 'hex') : decode(args.target_base64, 'base64');
+  const readMeta = b => execute(b);
+  return compareBytes(ref, bytes, readMeta, readMeta);
+}
+
+export function checkArguments(available, tool, args) {
+  const schema = available.find(t => t.name === tool)?.inputSchema;
   if (!schema) throw Error('Unknown tool');
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
       Object.keys(args).some(k => !Object.hasOwn(schema.properties, k))) throw Error('Invalid tool arguments');
@@ -122,6 +128,10 @@ export function callTool(tool, args = {}, { http = false } = {}) {
     const keys = rule.oneOf.map(o => o.required[0]);
     if (keys.filter(k => Object.hasOwn(args, k)).length !== 1) throw Error('Provide one of ' + keys.join(', '));
   }
+}
+
+export function callTool(tool, args = {}, { http = false } = {}) {
+  checkArguments(tools, tool, args);
   switch (tool) {
     case 'list_contracts': return { contracts: catalog() };
     case 'read_contract': return contract(args.contract, true);

@@ -7,12 +7,18 @@
     "build": "bash tools/build.sh",
     "test": "node tests/token.cjs && node tests/plans.cjs",
     "regtest": "node tests/regtest.cjs",
-    "prepare-tx": "node tools/prepare.cjs"
+    "prepare-tx": "node tools/prepare.cjs",
+    "amm:build": "bash amm/tools/build.sh",
+    "amm:prove": "bash amm/tools/prove.sh",
+    "amm:math": "sh amm/math/check.sh && python3 amm/math/wasm.py",
+    "amm:test": "cd amm && node tests/host.cjs && node tests/replay.cjs",
+    "amm:regtest": "cd amm && node tests/regtest.cjs",
+    "amm:demo": "python3 amm/demo/build.py && node amm/demo/test.cjs"
   },
   "dependencies": {
-    "bitcoinjs-lib": "7.0.1",
-    "tiny-secp256k1": "2.2.4",
-    "protobufjs": "7.5.8"
+    "bitcoinjs-lib": "7.0.5",
+    "tiny-secp256k1": "2.2.5",
+    "protobufjs": "7.6.6"
   },
   "devDependencies": { "wabt": "1.0.39", "binaryen": "125.0" }
 }

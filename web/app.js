@@ -127,7 +127,7 @@ $('rate').oninput = $('estimateBuild').onchange = estimate;
 let vm, storage, active, quote, previousK;
 function highlight(source) {
   // Escape the full source before inserting any of our own markup.
-  return escape(source).replace(/(\/\/[^\n]*)|(&quot;[^\n]*?&quot;)|\b(\d+|[A-Z][A-Z_]+)\b|\b(alkane|storage|fn|pub|const|let|if|else|return|u64|bytes|pool_pair|requires|ensures|require|prove|opcode|incoming|total)\b/g,
+  return escape(source).replace(/(\/\/[^\n]*)|(&quot;[^\n]*?&quot;)|\b(\d+|[A-Z][A-Z_]+)\b|\b(alkane|storage|fn|pub|const|let|if|else|return|u64|bytes|pool_pair|requires|ensures|require|prove|opcode|incoming|total|old|transferred_self)\b/g,
     (text, comment, string, value) => {
       const kind = comment ? 'comment' : string ? 'string' : value ? 'value' : 'keyword';
       return '<span class="' + kind + '">' + text + '</span>';

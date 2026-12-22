@@ -2,14 +2,16 @@
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const path = require('node:path');
 const protobuf = require('protobufjs');
-const indexer = fs.readFileSync('fixtures/indexer.wasm');
+const fixture = (name) => path.join(__dirname, '../fixtures', name);
+const indexer = fs.readFileSync(fixture('indexer.wasm'));
 assert.equal(
   crypto.createHash('sha256').update(indexer).digest('hex'),
   '0c0c4f594fb0106eddd9ed03b55c4e5236d0b554d8a576f0c3cd716d2be2330e',
 );
 const wasm = new WebAssembly.Module(indexer);
-const schema = protobuf.loadSync(['fixtures/alkanes.proto', 'fixtures/protorune.proto']);
+const schema = protobuf.loadSync(['alkanes.proto', 'protorune.proto'].map(fixture));
 const Flush = protobuf
   .parse('syntax="proto3"; message Flush { repeated bytes list = 1; }')
   .root.lookupType('Flush');

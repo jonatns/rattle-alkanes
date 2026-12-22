@@ -2,56 +2,17 @@ import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
-import { available, contract } from './catalog.mjs';
+import { error, rpc, versions } from './rpc.mjs';
 import { tools, callTool } from './tools.mjs';
 
-const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const limit = 1024 * 1024;
-const error = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
-const uri = d => 'rattle://contracts/' + d.id;
-const isObject = o => o !== null && typeof o === 'object' && !Array.isArray(o);
 
-function rpc(request, http) {
-  if (!isObject(request) || request.jsonrpc !== '2.0' || typeof request.method !== 'string' ||
-      (request.id != null && !['number', 'string'].includes(typeof request.id)))
-    return error(null, -32600, 'Invalid Request');
-  const { id, method, params = {} } = request;
-  if (id === undefined) return null; // Includes notifications/initialized.
-  const success = result => ({ id, jsonrpc: '2.0', result });
-  if (!isObject(params)) return error(id, -32602, 'Invalid params');
-  switch (method) {
-    case 'initialize': return success({
-      protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
-      serverInfo: { name: 'rattle-alkanes', version: '1.0.0' },
-      capabilities: { tools: {}, resources: {} },
-    });
-    case 'ping': return success({});
-    case 'tools/list': return success({ tools });
-    case 'tools/call': {
-      if (!tools.some(t => t.name === params.name)) return error(id, -32602, 'Unknown tool');
-      try {
-        const value = callTool(params.name, params.arguments, { http });
-        return success({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value });
-      } catch (e) {
-        return success({ isError: true, content: [{ type: 'text', text: e.message }] });
-      }
-    }
-    case 'resources/list': return success({ resources: available().map(d => ({
-      name: d.name, uri: uri(d), mimeType: 'application/json', description: 'Source, ABI, proof models and logs',
-    })) });
-    case 'resources/read': {
-      const d = available().find(d => uri(d) === params.uri);
-      if (!d) return error(id, -32002, 'Resource not found');
-      return success({ contents: [{ uri: uri(d), mimeType: 'application/json', text: JSON.stringify(contract(d.id, true)) }] });
-    }
-    default: return error(id, -32601, 'Method not found');
-  }
-}
-
-function dispatch(body, http) {
+async function dispatch(body, http) {
   let message;
   try { message = JSON.parse(body); } catch { return error(null, -32700, 'Parse error'); }
-  try { return rpc(message, http); } catch (e) { return error(message?.id ?? null, -32603, e.message); }
+  try {
+    return await rpc(message, tools, (name, args) => callTool(name, args, { http }));
+  } catch (e) { return error(message?.id ?? null, -32603, e.message); }
 }
 
 export function json(res, status, data) {
@@ -92,7 +53,7 @@ export async function handleMcp(req, res) {
   const version = req.headers['mcp-protocol-version'];
   if (version && !versions.includes(version)) return json(res, 400, error(null, -32600, 'Unsupported MCP version'));
   try {
-    const response = dispatch(await bodyText(req), true);
+    const response = await dispatch(await bodyText(req), true);
     if (!response) return res.writeHead(202).end();
     json(res, [-32700, -32600].includes(response.error?.code) ? 400 : 200, response);
   } catch (e) {
@@ -113,7 +74,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   else {
     const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
     for await (const line of lines) {
-      const response = Buffer.byteLength(line) > limit ? error(null, -32600, 'Body exceeds 1 MiB') : dispatch(line, false);
+      const response = Buffer.byteLength(line) > limit ? error(null, -32600, 'Body exceeds 1 MiB') : await dispatch(line, false);
       if (response && !process.stdout.write(JSON.stringify(response) + '\n')) await once(process.stdout, 'drain');
     }
   }

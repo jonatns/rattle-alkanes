@@ -32,9 +32,9 @@ ra audit "$PROJECT" --json
 ra verify "$WASM" "$PROJECT"
 ```
 
-`ra audit` recompiles twice, checks WASM structure, runs Z3 and exercises the embedded VM. Require `ok: true` and compare the reported hash with the built file. `ra verify` compares that file with a fresh compilation. Inspect every obligation and its preconditions. An inconsistent domain can make a claim vacuously true. Add tests for invalid inputs, arithmetic limits, attached assets, reinitialization and reverts.
+`ra audit` recompiles twice, checks WASM structure, runs Z3 and exercises the embedded VM. Require `ok: true` and compare the reported hash with the built file. `ra verify` compares that file with a fresh compilation. Every opcode that pays out the contract's own tokens needs a [payout rule](../README.md#payout-rules), and the audit cannot judge whether that rule is strong enough. Inspect every obligation and its preconditions. An inconsistent domain can make a claim vacuously true. Add tests for invalid inputs, arithmetic limits, attached assets, reinitialization and reverts.
 
-The three shipped releases have separate build paths. Follow the [RT21](../README.md#rebuild-from-source), [v1](../amm/README.md#reproduce) or [v2](../amm-v2/README.md#reproduce) instructions in a clean checkout. Compare both artifacts and ABI to an independently trusted manifest. Do not overwrite the reference package with a similarly named `ra` template.
+The three shipped releases have separate build paths. Follow the [RT21](RT21.md#rebuild-from-source), [v1](../amm/README.md#reproduce) or [v2](../amm-v2/README.md#reproduce) instructions in a clean checkout. Compare both artifacts and ABI to an independently trusted manifest. Do not overwrite the reference package with a similarly named `ra` template.
 
 ### 2. Run the automated gates
 
@@ -73,7 +73,7 @@ npm ci --ignore-scripts
 npm run regtest && npm test
 
 # AMM v1
-(cd amm && npm ci --ignore-scripts && npm run math && npm run regtest && npm test)
+npm run amm:math && npm run amm:regtest && npm run amm:test
 
 # AMM v2 host tests only
 node amm-v2/tests/host.cjs
@@ -118,6 +118,6 @@ A canary limits operator exposure. RT21 becomes publicly mintable at deployment 
 | --- | --- | --- |
 | Checksums and decompression | The local files match the manifest and the exact gzip payload expands to the scanned bytes. | Provenance of the manifest and reproducibility of the compiler, adapter and optimizer. |
 | WASM scan | Module validation and LEB128 parsing check allowed `env` signatures, exactly `memory`, `__meta` and `__execute`, memory limits, no start, tables, elements, mutable globals, indirect calls, floats or guest growth. Unsupported instructions fail closed. | Semantic correctness, pointer validity at runtime, termination, fuel cost and host behavior. |
-| Live Z3 | [`runZ3`](../mcp/prove.mjs) checks the contract models. `unsat` excludes a counterexample within the asserted domain. The v1 rounding control and three v2 controls must be `sat`. The hash-pinned limb file runs directly with Z3 for its specialized tactic and longer timeout. | Model completeness, assumptions and correspondence to deployed instructions. The separate [v1 optimized quote check](../amm/math/README.md#checking-the-optimized-price-function) covers only that function. |
+| Live Z3 | [`runZ3`](../mcp/prove.mjs) checks the contract models. `unsat` excludes a counterexample within the asserted domain. The v1 rounding control and three v2 controls must be `sat`. The hash-pinned limb file runs directly with Z3 for its specialized tactic and longer timeout. | Model completeness, assumptions and correspondence to deployed instructions. The separate [v1 optimized quote check](../amm/math/README.md#checking-the-optimized-price-function) covers only that function. For `ra` contracts, the `compiled` claims cover helper functions, not opcodes, storage or transfers. |
 | VM and host tests | The local [host](../mcp/host.mjs) decodes `__meta` and checks that opcode `999999` aborts with no visible effects. A second execution checks zero transfer and write counts in the raw response before host filtering. Project VM tests exercise other selected calls. | These checks use specific inputs and local host behavior. Real ledger rollback, refunds, ordering and custody require indexer replay. |
 | Regtest and signet | Observed Bitcoin admission, block inclusion and indexer behavior for specific transactions and versions. | Future versions, reorgs, fee markets, public transaction ordering, wallet security and live settlement. |

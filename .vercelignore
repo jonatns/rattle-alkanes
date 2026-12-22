@@ -1,6 +1,5 @@
 target/
 node_modules/
-amm/node_modules/
 api/node_modules/
 web-dist/
 .git/

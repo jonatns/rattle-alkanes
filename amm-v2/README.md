@@ -15,7 +15,7 @@ Bitcoin block replay, indexer custody behavior and fuel costs remain unverified.
 
 From the repository root, with Node, Python 3, Z3, shasum, WABT and Binaryen
 installed, run the following commands. The build also looks for the pinned
-WABT and Binaryen executables in `amm/node_modules/.bin`.
+WABT and Binaryen executables in `node_modules/.bin`.
 
 ```sh
 sh amm-v2/math/check.sh

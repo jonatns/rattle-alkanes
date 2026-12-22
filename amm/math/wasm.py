@@ -10,7 +10,7 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / 'node_modules' / '.bin'
+BIN = ROOT.parent / 'node_modules' / '.bin'
 Z3 = os.environ.get('Z3', 'z3')
 raw = (ROOT / 'dist/amm.wasm').read_bytes()
 

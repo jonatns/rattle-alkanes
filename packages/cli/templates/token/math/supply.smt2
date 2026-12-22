@@ -1,6 +1,0 @@
-(set-logic QF_LIA)
-(declare-const s Int)
-(assert (<= 0 s 2100000000000000))
-(define-fun next () Int (ite (<= s 2099900000000000) (+ s 100000000000) s))
-(assert (not (<= s next 2100000000000000)))
-(check-sat)

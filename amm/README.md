@@ -61,26 +61,26 @@ The key is `/pool`. Each 48-byte record contains the Alkane block, transaction i
 
 ## Reproduce
 
-With Node 24 and npm, run these commands from the `amm/` directory the following to check the included module and replay all blocks locally. Only dependency installation requires network access.
+With Node 24 and npm, run the following from the repository root to check the included module and replay all blocks locally. Only dependency installation requires network access.
 
     npm ci --ignore-scripts
-    (cd dist && sha256sum -c SHA256SUMS)
-    npm test
+    (cd amm/dist && sha256sum -c SHA256SUMS)
+    npm run amm:test
 
-The replay starts with an empty index and reads saved regtest blocks 106–116. It processes them at logical heights 880000–880010 to activate the protocol in the [pinned v2.1.7 indexer](https://github.com/kungfuflex/alkanes-rs/tree/ea38c878931ff4b6dd64dd011962f2203d6e0a35). It checks the embedded modules, commitments, mint splits, output balances and reserve storage. Funding coinbases precede the saved blocks. The replay assumes their 50 BTC amounts. To regenerate the records in a fresh copy with Bitcoin Core 29 on PATH, use `npm run regtest`. The script starts a temporary regtest node with networking disabled, creates a disposable wallet and replaces records/chain.json.
+The replay starts with an empty index and reads saved regtest blocks 106–116. It processes them at logical heights 880000–880010 to activate the protocol in the [pinned v2.1.7 indexer](https://github.com/kungfuflex/alkanes-rs/tree/ea38c878931ff4b6dd64dd011962f2203d6e0a35). It checks the embedded modules, commitments, mint splits, output balances and reserve storage. Funding coinbases precede the saved blocks. The replay assumes their 50 BTC amounts. To regenerate the records in a fresh copy with Bitcoin Core 29 on PATH, use `npm run amm:regtest`. The script starts a temporary regtest node with networking disabled, creates a disposable wallet and replaces records/chain.json.
 
 The independent integer and optimized WASM checks require Python 3 and Z3 4.13.4 on PATH or a Z3 environment variable pointing to its executable. See [math setup](math/README.md).
 
-    npm run math
+    npm run amm:math
 
-For the Rattle proof and source rebuild, use Linux x86-64 with AVX2, Python 3, Bash, Node 24.22.3 and the npm lockfile. Set RATTLE_HOME and RATTLE_WASM_HOME to the roots of these extracted releases, each containing its bin directory.
+For the Rattle proof and source rebuild, use Linux x86-64 with AVX2, Python 3, Bash, Node 24.22.3 and the npm lockfile. [docker/Dockerfile.rattle](../docker/Dockerfile.rattle) installs both. Otherwise set RATTLE_HOME and RATTLE_WASM_HOME to the roots of these extracted releases, each containing its bin directory.
 
 - [Rattle compiler distribution](https://github.com/mikamika06/rattleup/releases/tag/rattle-3237c1496), upstream commit [3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56), x86-64 Linux archive SHA-256 `71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f`
 - [Community WASM backend v0.1.0](https://github.com/mikamika06/rattle-wasm/releases/tag/v0.1.0), x86-64 Linux archive SHA-256 `f850ab252b619847315a3323addbf1b80893e7372665dde3297132023f85b10e`
 
-Run `npm run prove` for only the native proof, or use the full sequence below. The build runs both rejection controls and extracts both compiled arithmetic functions into the adapter with WABT 1.0.39 and Binaryen 125. The resulting module must match the one in the saved reveal for the replay to pass. The demo builder also pins this hash. See [notices](notices/) for third-party credits.
+Run `npm run amm:prove` for only the native proof, or use the full sequence below. The build runs both rejection controls and extracts both compiled arithmetic functions into the adapter with WABT 1.0.39 and Binaryen 125. The resulting module must match the one in the saved reveal for the replay to pass. The demo builder also pins this hash. See [notices](../notices/) for third-party credits.
 
-    npm run build
-    npm run math
-    npm test
-    python3 demo/build.py
+    npm run amm:build
+    npm run amm:math
+    npm run amm:test
+    npm run amm:demo
