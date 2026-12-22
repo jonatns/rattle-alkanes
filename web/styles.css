@@ -213,6 +213,7 @@ details .tabs button { font:13px var(--mono) }
   .agent .command code { font-size:12px }
 }
 @media (max-width:820px) {
+  nav { gap:20px }
   .hero { padding:52px 0; grid-template-columns:54% 43% }
   .lead h1 { font-size:6.45vw }
   .lead p { margin-top:12px }

@@ -31,7 +31,7 @@ ra audit "$PROJECT" --json
 ra verify "$WASM" "$PROJECT"
 ```
 
-`ra audit` recompiles twice, checks WASM structure, runs Z3, and exercises the embedded VM. Require `ok: true` and compare the reported hash with the built file. `ra verify` compares that file with a fresh compilation. Every `transfer_self` payout needs a [payout rule](../README.md#payout-rules). Pool operations have built-in arithmetic claims. Review whether the rules are strong enough. Inspect every obligation and its preconditions. An inconsistent domain can make a claim vacuously true. Add tests for invalid inputs, arithmetic limits, attached assets, reinitialization, and reverts.
+`ra audit` recompiles twice, checks WASM structure, runs Z3, and exercises the embedded VM. Require `ok: true` and compare the reported hash with the built file. `ra verify` compares that file with a fresh compilation. Every `transfer_self` payout needs a [payout rule](LANGUAGE.md#payout-rules). Pool operations have built-in arithmetic claims. Review whether the rules are strong enough. Inspect every obligation and its preconditions. An inconsistent domain can make a claim vacuously true. Add tests for invalid inputs, arithmetic limits, attached assets, reinitialization, and reverts.
 
 For a clean containerized build environment with pinned Rust (`ra` installed via `cargo install --locked`), Node.js 24, and Z3, build [docker/Dockerfile](../docker/Dockerfile) from the repository root:
 

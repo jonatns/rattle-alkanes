@@ -1,102 +1,78 @@
 # Rattle Alkanes
 
-Rattle Alkanes is a language and compiler for smart contracts on [Alkanes](https://github.com/kungfuflex/alkanes-rs), a Bitcoin metaprotocol. Write the contract and its rules in one `.rt` file. Use the browser or the `ra` CLI to compile it to WebAssembly and ask Z3 to look for inputs that break a rule.
+Rattle Alkanes is a language and compiler for smart contracts on [Alkanes](https://github.com/kungfuflex/alkanes-rs), a Bitcoin metaprotocol. Write a contract and its rules in one `.rt` file. For example, the [token](contracts/token/src/main.rt) requires every payout to equal the increase in recorded supply.
 
-**Experimental and unaudited. Use test assets only.** See [mainnet readiness](docs/MAINNET_READINESS.md).
+The browser and the `ra` CLI share a [Rust compiler](crates/rattle-alkanes-compiler/src/lib.rs) for this [Rattle-inspired language](#relationship-to-rattle). It produces WebAssembly and [turns the rules into queries](crates/rattle-alkanes-compiler/src/smt.rs). [Z3](https://github.com/Z3Prover/z3) looks for inputs that would break a rule.
 
-[Anthropic's Rattle](https://github.com/anthropics/rattle) inspired the language. Rattle Alkanes has its own syntax, proof rules and Rust compiler. The two languages use the same `.rt` extension and have separate toolchains.
+[Open the compiler](https://rattle-alkanes.vercel.app/#compile/counter) · [Try the playground](https://rattle-alkanes.vercel.app/#playground/amm) · [Verify a build](https://rattle-alkanes.vercel.app/#verify/token) · [Connect an agent](docs/MCP.md)
 
-## Start
+**Experimental and unaudited. Use test assets only.** The browser examples need no wallet and send no Bitcoin transactions.
 
-You need Rust and [Z3](https://github.com/Z3Prover/z3).
+## Try it in the browser
 
-```sh
-cargo install --locked --path crates/rattle-alkanes-cli
-ra new my-token --template token   # or counter, amm
-cd my-token
-ra build && ra prove && ra test
-```
-
-`ra audit` runs those checks together and compares two builds. `ra --help` lists the rest. `ra fmt` removes comments from the file it formats, so keep a copy if yours has any.
-
-## Payout rules
-
-A token contract keeps a record of its supply, and separately tells Alkanes to pay tokens out. If those two disagree, the contract creates tokens it never recorded. The contract can require both numbers to agree on every call.
+Open the [counter](https://rattle-alkanes.vercel.app/#compile/counter). Its `next_count` helper has two rules. An increment must add exactly the amount requested and the result must stay within the cap.
 
 ```rust
-alkane MyToken {
-    storage { supply: u64 = "/supply", }
-
-    ensures { transferred_self() == supply - old(supply) }
-    // ...
+fn next_count(current: u64, delta: u64) -> u64
+    requires { current <= MAX_COUNT }
+    requires { delta > 0 && delta <= MAX_COUNT - current }
+    ensures { result == current + delta }
+    ensures { result <= MAX_COUNT }
+{
+    current + delta
 }
 ```
 
-- `transferred_self()` is how many of the contract's own tokens this call paid out with `transfer_self`.
-- `old(field)` is a stored number as it was when the call began. An empty field counts as zero.
-- An `ensures` in the contract body must hold after **every** opcode, so a `reset()` that clears the supply fails too. An `ensures` on one opcode covers only that opcode.
+1. Select **Prove with Z3**. All ten checks should pass.
+2. Select **Test faulty version**. The editor adds an extra `1` to the result and reruns the checks. Now incrementing 999,999,999 by one would return 1,000,000,001. That breaks both rules.
+3. Select **Reset**, then the **Run** tab. Run `initialize` once, choose `increment`, set `delta` to `7` and run it. The contract returns `7`.
 
-Both names work only inside `ensures`. Rules are checked before you deploy and add nothing to the contract's size.
+Compilation and simulation run in your browser. **Prove with Z3** sends the generated proof script to the server. Use the CLI to keep checks local.
 
-`ra prove` and `ra audit` fail if an opcode calls `transfer_self` and no rule mentions `transferred_self()`. They accept weak rules such as `transferred_self() >= 0`, which protects nothing. Prefer an exact `==` like the one above.
+## Install the CLI
 
-The AMM uses `liquidity_pool`. Each handler calls one atomic operation. The compiler checks its incoming assets and parameter types and generates arithmetic claims for the operation. Only initialization and deposits can issue shares. See [the six operations](contracts/amm/README.md#interface).
+Install [Rust](https://rustup.rs/) 1.88 or newer and put `z3` on your `PATH`. On macOS use `brew install z3`. On Debian or Ubuntu use `sudo apt install z3`.
 
-## What `ra prove` checks
+```sh
+cargo install --locked --git https://github.com/jonatns/rattle-alkanes rattle-alkanes-cli
+ra new my-counter --template counter
+cd my-counter
+ra build
+ra prove
+ra test
+ra verify dist/verified_counter.wasm
+```
 
-| Claim | Meaning |
-| --- | --- |
-| `ensures`, `contract_ensures`, `prove` | Your rules hold for every allowed input. |
-| `payout_rule` | A payout has no rule. This claim fails whenever the payout can be nonzero. |
-| `pool`, `fee` | The liquidity model checks reserve growth, share accounting, rounding and the agreement between swaps and quotes. |
-| `pool_product` | A bounded `pool_pair` swap preserves the reserve product. |
-| `call_requires` | Each call meets the `requires` of the function it calls. |
-| `no_overflow`, `no_underflow`, `no_div_zero` | Helper arithmetic stays within 64 bits. |
-| `compiled` | The WebAssembly produced for a helper returns the value the other claims describe. |
+Look for `10/10` claims proved, six VM checks passed and `MATCH` on the unmodified example. Edit `src/main.rt` and repeat the last four commands. The [CLI reference](docs/CLI.md) covers the build files, solver results and troubleshooting.
 
-Every claim should come back `unsat`, meaning no counterexample exists. Anything else is a failure, including a claim Z3 cannot settle in 20 seconds.
+## Examples
 
-The `compiled` check covers pure scalar helpers. The AMM proofs cover the integer model. The generated handlers, wide arithmetic, storage writes and transfers need separate execution tests. `ra test` runs the finished contract in a local VM. Replay against the intended indexer and get an independent audit before risking funds.
-
-## Example contracts
-
-The CLI templates, browser compiler and checked-in builds use the same two source files.
-
-| Example | Source | Behavior |
+| Contract | What to try | Source |
 | --- | --- | --- |
-| [Capped token](contracts/token/README.md) | [token/src/main.rt](contracts/token/src/main.rt) | Fixed-size mints up to a cap. No name or ticker. |
-| [Constant-product AMM](contracts/amm/README.md) | [amm/src/main.rt](contracts/amm/src/main.rt) | Two assets, a 0.3% swap fee, liquidity shares, refunds and deadlines. |
+| [Counter](https://rattle-alkanes.vercel.app/#compile/counter) | Check an increment, then try to subtract more than the stored count. | [Counter template](crates/rattle-alkanes-compiler/src/templates.rs) |
+| [Capped token](https://rattle-alkanes.vercel.app/#compile/token) | Test the last mint and check that every payout increases supply by the same amount. | [Source](contracts/token/src/main.rt) · [Interface](contracts/token/README.md) |
+| [Automated market maker (AMM)](https://rattle-alkanes.vercel.app/#compile/amm) | Compare a quote with a swap, deposit two assets and redeem liquidity shares. | [Source](contracts/amm/src/main.rt) · [Interface](contracts/amm/README.md) |
 
-Run these from the repository root to reproduce the examples with the workspace compiler.
+The token and AMM are unbranded examples. The CLI, browser and checked-in builds use the same sources. The repository includes the [token replay](contracts/token/records/tests.log) and [AMM replay](contracts/amm/records/tests.log) from isolated Bitcoin regtest chains.
 
-```sh
-npm run token:build
-npm run amm:build
-node tools/mainnet-preflight.mjs
-```
+## What the checks cover
 
-Each build writes WebAssembly, gzip, the ABI, a TypeScript client, a Z3 script and checksums to its own `dist/`. Preflight rebuilds both in temporary directories and compares every file. `npm test` replays the private Bitcoin regtest blocks through the bundled Alkanes indexer.
+`ra prove` asks whether an allowed input can violate a rule. For pure helpers it also checks the emitted WebAssembly against the source calculation. Pool checks cover an integer model. `ra test` executes the compiled module in a local VM. `ra audit` combines these checks with a repeat build and bytecode inspection.
 
-## Browser and AI tools
+A passing run depends on the rules and assumptions you wrote. It cannot establish that a wallet, indexer or live network will settle funds correctly. See [proof limits](docs/LANGUAGE.md#reading-a-proof) and [mainnet readiness](docs/MAINNET_READINESS.md).
 
-`node web/serve.mjs` starts a local site with the compiler, the examples and a byte-for-byte verifier. [Vercel](vercel.json) hosts the same site.
+## Relationship to Rattle
 
-There are two MCP servers. `ra mcp` compiles, proves and runs your own `.rt` files. `node mcp/server.mjs`, also served by the site at `/mcp`, covers the examples.
+The first prototypes used [Anthropic’s Rattle](https://github.com/anthropics/rattle) to check the [token supply calculation](https://github.com/jonatns/rattle-alkanes/blob/b0ef16e263984634ea93fdfac52dc33df59cb475/tools/build.sh) and [AMM quote and swap rules](https://github.com/jonatns/rattle-alkanes/blob/8e4e631d4d115a39f8ff0fd7281e0a714bbfb45d/amm/records/proof.log). Separate WebAssembly adapters handled storage and transfers.
 
-## Develop
+Today the Rattle Alkanes compiler generates those operations directly from the contract. The language shares the `.rt` extension with Rattle and has its own syntax and proof rules. The `ra` CLI runs independently of the upstream Rattle toolchain.
 
-```sh
-cargo test --workspace --locked
-npm ci --ignore-scripts && npm test
-```
+## Documentation
 
-`npm run` lists the build, test and proof commands for each contract. After changing anything in `crates/`, run `tools/build-web.sh` to rebuild the browser compiler in `web/compiler/`.
+- [Language guide](docs/LANGUAGE.md) — write a complete contract, add storage and check payout rules.
+- [CLI reference](docs/CLI.md) — build, test, inspect and reproduce a contract.
+- [MCP setup](docs/MCP.md) — connect Codex or Claude Code and simulate calls.
+- [Contributing](CONTRIBUTING.md) — run the site locally, find the compiler code and reproduce the tests.
+- [Security review](docs/SECURITY_REVIEW.md) — historical findings, fixes and outstanding checks.
 
-| Folder | Contents |
-| --- | --- |
-| [`crates/`](crates) | The compiler, `ra` CLI, test VM and browser build |
-| [`web/`](web), [`api/`](api), [`mcp/`](mcp) | Site, hosted API and example contract tools |
-| [`contracts/`](contracts) | The two examples and their shared test indexer |
-| [`docs/`](docs) | Mainnet readiness and security review |
-
-See [notices](notices) for third-party credits.
+The [Rust workspace](Cargo.toml) declares [Apache-2.0](notices/Apache-2.0.txt). See [third-party notices](notices) for the bundled assets and fixtures.

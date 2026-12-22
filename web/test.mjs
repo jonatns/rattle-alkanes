@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createHost, hex, u128, unhex, word } from '../mcp/host.mjs';
@@ -35,7 +36,8 @@ try {
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
   assert.equal(ids.length, new Set(ids).size, 'Duplicate DOM IDs');
   for (const phrase of ['Not ready for mainnet', 'Test assets only', 'Unaudited', 'https://rattle-alkanes.vercel.app/mcp',
-    'cargo install --locked --path crates/rattle-alkanes-cli\nra mcp']) assert(html.includes(phrase), phrase);
+    'https://github.com/jonatns/rattle-alkanes#readme', 'cargo install --locked --git https://github.com/jonatns/rattle-alkanes rattle-alkanes-cli',
+    'claude mcp add --transport stdio rattle-local -- ra mcp']) assert(html.includes(phrase), phrase);
   for (const [, id] of html.matchAll(/data-(?:copy|pane)="([^"]+)"/g)) assert(ids.includes(id), 'Missing element #' + id);
   for (const file of ['app.js', 'guides.mjs', 'host.mjs', 'styles.css', 'compiler/rattle_alkanes_wasm.js']) assert((await (await get('/' + file)).text()).length > 500);
   for (const image of ['favicon', 'horizon'])
@@ -73,9 +75,9 @@ try {
     'foo.ensures.1': 'Example description',
   });
   const compiledById = new Map();
+  const compile = text => JSON.parse(compilerMod.compile_rattle(text));
   for (const { id, source } of templates) {
     assert(starters[id].description.length > 30);
-    const compile = text => JSON.parse(compilerMod.compile_rattle(text));
     const original = compile(source);
     assert(original.ok, id + ': ' + JSON.stringify(original.error));
     compiledById.set(id, original);
@@ -107,9 +109,37 @@ try {
     assert.equal(compile(source).wasm_base64, original.wasm_base64, 'Reset must reproduce ' + id);
   }
   console.log('PASS  All starters reproduce, prove unsat and produce real sat counterexamples after edits');
+  const flat = text => text.replace(/\s+/g, ' ').trim();
+  const example = (path, start) => {
+    const doc = readFileSync(new URL(path, import.meta.url), 'utf8');
+    const blocks = [...doc.matchAll(/```rust\r?\n([^]*?)\r?\n```/g)];
+    const block = blocks.find(([, text]) => text.startsWith(start));
+    assert(block, 'Missing ' + start + ' in ' + path);
+    return block[1];
+  };
+  const counter = templates.find(t => t.id === 'counter').source;
+  assert(flat(counter).includes(flat(example('../README.md', 'fn next_count'))));
+  assert.equal(compiledById.get('counter').obligations.length, 10);
+
+  const meter = compile(example('../docs/LANGUAGE.md', 'alkane Meter'));
+  assert(meter.ok, JSON.stringify(meter.error));
+  const meterProof = await post('/api/prove', { smt2: meter.smt2 });
+  assert.equal(meterProof.claims.length, 8);
+  assert(meterProof.claims.every(c => c.verdict === 'unsat'));
+  const meterVm = createHost(Buffer.from(meter.wasm_base64, 'base64'), ['2', '3']);
+  let storage = {};
+  for (const [inputs, expected] of [
+    [['2'], 0n], [['1', '70'], 70n], [['1', '31'], 'over limit'], [['2'], 70n], [['1', '30'], 100n],
+  ]) {
+    const result = meterVm.execute({ inputs, storage });
+    if (result.ok) assert.equal(u128(unhex(result.return_data_hex)), expected);
+    else assert.equal(result.error_message, expected);
+    storage = result.storage;
+  }
+  console.log('PASS  README matches the counter and the language guide proves, reverts and resumes at the stored value');
+
   // The home page demo shows part of a real starter. Keep it that way.
   const shown = html.match(/<pre id="demoSource"[^>]*>([^]*?)<\/pre>/)[1].replaceAll('&lt;', '<').replaceAll('&gt;', '>');
-  const flat = text => text.replace(/\s+/g, ' ').trim();
   const sample = templates.find(t => t.id === 'token').source;
   assert(flat(sample).includes(flat(shown)), 'Home example differs from the token starter');
   assert(flat(breakInvariant(sample, 'token').source).includes(flat(breakInvariant(shown, 'token').source)), 'Home bug differs from the starter bug');

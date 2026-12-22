@@ -17,6 +17,7 @@
     </a>
     <nav aria-label="Main">
       <a href="#compile">Compiler</a><a href="#playground">Playground</a><a href="#verify">Verify</a><a href="#mcp">MCP</a>
+      <a href="https://github.com/jonatns/rattle-alkanes#readme" target="_blank" rel="noopener noreferrer">Docs</a>
     </nav>
     <button id="theme" aria-label="Toggle light and dark theme" title="Toggle theme">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path class="moon" d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></g></svg>
@@ -252,11 +253,12 @@ url = "https://rattle-alkanes.vercel.app/mcp"</pre><button data-copy="hostedCode
         <pre id="result" role="status"></pre>
       </details>
       <details><summary>Run locally with the <code>ra</code> CLI</summary>
-        <p class="small space">Install the CLI from a copy of the repository. Proofs require Z3.</p>
-        <div class="command"><pre id="raInstall">cargo install --locked --path crates/rattle-alkanes-cli
-ra mcp</pre><button data-copy="raInstall">Copy</button></div>
+        <p class="small space">To compile your own .rt files locally, install the CLI with Rust 1.88 or newer. Proofs require Z3.</p>
+        <div class="command"><code id="raInstall">cargo install --locked --git https://github.com/jonatns/rattle-alkanes rattle-alkanes-cli</code><button data-copy="raInstall">Copy</button></div>
+        <p class="small space">For Claude Code, register the local compiler.</p>
+        <div class="command"><code id="raClaude">claude mcp add --transport stdio rattle-local -- ra mcp</code><button data-copy="raClaude">Copy</button></div>
         <p class="small space">For Codex, add this to <code>~/.codex/config.toml</code>.</p>
-        <div class="command"><pre id="codex">[mcp_servers.rattle-alkanes]
+        <div class="command"><pre id="codex">[mcp_servers.rattle-local]
 command = "ra"
 args = ["mcp"]</pre><button data-copy="codex">Copy</button></div>
       </details>

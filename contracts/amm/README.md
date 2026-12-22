@@ -1,5 +1,7 @@
 # Constant-product AMM
 
+[Rattle Alkanes](../../README.md) · [Open in compiler](https://rattle-alkanes.vercel.app/#compile/amm) · [Try a swap](https://rattle-alkanes.vercel.app/#playground/amm)
+
 [This example](src/main.rt) pools two assets, charges 0.3% on swaps and issues
 liquidity shares under the pool’s own Alkane ID. A deposit of 10,000 units of
 each asset creates 10,000 shares. The first provider gets 9,000 and the other

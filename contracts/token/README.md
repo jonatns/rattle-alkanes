@@ -1,5 +1,7 @@
 # Fixed-Cap Alkanes Token
 
+[Rattle Alkanes](../../README.md) · [Open in compiler](https://rattle-alkanes.vercel.app/#compile/token) · [Try a mint](https://rattle-alkanes.vercel.app/#playground/token)
+
 This [example](src/main.rt) starts at zero and mints 1,000 tokens per call until the supply reaches 21 million. The compiler builds the same source in the browser and with `ra build contracts/token`. The package includes the [WebAssembly](dist/token.wasm), an offline Bitcoin PSBT builder and a local regtest deployment.
 
 **Experimental and unaudited.** Z3 checks the source-level supply claims and compiled helper equivalence, while the host ABI, indexer replay, and Bitcoin transaction tools are tested separately. No public token has been issued by this example.
