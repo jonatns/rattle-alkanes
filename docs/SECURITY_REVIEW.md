@@ -1,6 +1,6 @@
 # Rattle Alkanes security review
 
-> **Where things are now:** this review covers an older commit and keeps its file paths. The token has since moved from the repository root to `contracts/token`, and AMM v2 from `amm-v2` to `contracts/amm`. AMM v1 and its folder were removed.
+> **Where things are now:** this review covers an older commit and keeps its historical names and file paths (including the earlier upstream Rattle token adapter and hand-written AMM WAT). Both reference contracts have since migrated to pure `.rt` sources (`contracts/token/src/main.rt` and `contracts/amm/src/main.rt`) compiled with `ra build`. AMM v1 and its folder were removed.
 
 > **Remediation status (post-review update):** Every internal P0, P1, and P2 engineering blocker identified below has been fixed and covered by regression tests (`crates/rattle-alkanes-vm/tests/security_regressions.rs`, `contracts/amm/tests/boundary.cjs --indexer-memory`, `tools/mainnet-preflight.mjs`, and concurrent `api/_lib.mjs` tests):
 > - **P0 #1 (512-page host memory growth):** Fixed in `contracts/amm/amm.wat`, `codegen.rs`, `audit.rs`, and `tools/mainnet-preflight.mjs`. Verified via `node contracts/amm/tests/boundary.cjs --indexer-memory` (146/146 PASS) and `AlkaneVm::check_indexer_memory_growth(512)`.

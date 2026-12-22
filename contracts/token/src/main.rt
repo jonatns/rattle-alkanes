@@ -1,20 +1,73 @@
 #![total]
 
-// Units are 10^-8 RT21. A rejected mint leaves the supply unchanged.
-pub fn next_supply(supply: u64) -> u64
-    requires { supply ≤ 2100000000000000 }
-    ensures { result ≤ 2100000000000000 }
-    ensures { supply ≤ 2099900000000000 → result ≡ supply + 100000000000 }
-    ensures { 2099900000000000 < supply → result ≡ supply }
-{
-    if supply <= 2099900000000000 {
-        supply.wrapping_add(100000000000)
-    } else {
-        supply
+alkane Token {
+    storage {
+        supply: u64 = "/supply",
     }
-}
 
-fn main() {
-    let _ = next_supply(2099900000000000);
-    let _ = next_supply(2100000000000000);
+    const MINT_AMOUNT: u64 = 100000000000;
+    const CAP_MINTS: u64 = 21000;
+    const MAX_SUPPLY: u64 = 2100000000000000;
+
+    ensures { transferred_self() == supply - old(supply) }
+
+    fn next_supply(s: u64) -> u64
+        requires { s <= MAX_SUPPLY }
+        requires { s % MINT_AMOUNT == 0 }
+        ensures { result <= MAX_SUPPLY }
+        ensures { result >= s }
+        ensures { s < MAX_SUPPLY => result == s + MINT_AMOUNT }
+        ensures { s == MAX_SUPPLY => result == s }
+    {
+        if s + MINT_AMOUNT <= MAX_SUPPLY { s + MINT_AMOUNT } else { s }
+    }
+
+    #[opcode(0)]
+    pub fn initialize()
+        ensures { supply == 0 }
+    {
+        require!(storage::is_empty(supply), "already initialized");
+        storage::set(supply, 0);
+    }
+
+    #[opcode(77)]
+    pub fn mint()
+        ensures { supply <= MAX_SUPPLY }
+    {
+        require!(!storage::is_empty(supply), "not initialized");
+        let s = storage::get(supply);
+        require!(s <= MAX_SUPPLY && s % MINT_AMOUNT == 0, "invalid supply");
+        let next = next_supply(s);
+        require!(next > s, "supply cap reached");
+        prove! { next <= MAX_SUPPLY };
+        storage::set(supply, next);
+        transfer_self(MINT_AMOUNT);
+    }
+
+    #[opcode(101)]
+    pub fn total_supply() -> u64 {
+        require!(!storage::is_empty(supply), "not initialized");
+        storage::get(supply)
+    }
+
+    #[opcode(102)]
+    pub fn cap() -> u64 {
+        CAP_MINTS
+    }
+
+    #[opcode(103)]
+    pub fn minted() -> u64 {
+        require!(!storage::is_empty(supply), "not initialized");
+        storage::get(supply) / MINT_AMOUNT
+    }
+
+    #[opcode(104)]
+    pub fn mint_amount() -> u64 {
+        MINT_AMOUNT
+    }
+
+    #[opcode(105)]
+    pub fn max_supply() -> u64 {
+        MAX_SUPPLY
+    }
 }

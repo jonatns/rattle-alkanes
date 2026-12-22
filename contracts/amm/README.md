@@ -1,32 +1,31 @@
 # Constant-product AMM
 
-An experimental Alkanes pool with a 0.3% swap fee and UTXO-held LP shares.
-The deployed pool's own Alkane ID (`myself`) identifies the LP token.
-Each reserve and the total share supply must stay below 2^112 raw units.
-For example, seeding 21,000,000 Aspane and 21,000,000 frBTC at eight decimals
-each records 2,100,000,000,000,000 units on both sides and issues
-2,099,999,999,999,000 LP units to the initializer.
+[This example](src/main.rt) pools two assets, charges 0.3% on swaps and issues
+liquidity shares under the pool’s own Alkane ID. A deposit of 10,000 units of
+each asset creates 10,000 shares. The first provider gets 9,000 and the other
+1,000 stay locked. Each reserve and the total share supply must stay below
+2^112 raw units.
 
-**Unaudited. Use test assets only.** The Z3 proofs cover arithmetic models, not
-the compiled bytes. The contract was tested in a Node host and replayed through
+**Experimental and unaudited. Use test assets only.** The tests include
 14 Bitcoin regtest blocks. Live mainnet behavior remains unverified.
 
 ## Reproduce
 
-From the repository root, with Node, Python 3, Z3 and shasum installed, run
+Run from the repository root with Rust, Node.js 22 or later and Z3 installed.
 
 ```sh
 npm ci --ignore-scripts
-npm run amm:math
 npm run amm:build
+cargo run --locked -p rattle-alkanes-cli --bin ra -- audit contracts/amm
+npm run amm:math
 npm run amm:test
 ```
 
-The build embeds [the ABI](alkane.json) in [the hand-written WAT](amm.wat),
-assembles it with wat2wasm, runs wasm-opt with `--enable-bulk-memory -Oz`,
-validates the result and creates the gzip archive and checksums.
-The generated [WASM](dist/amm.wasm) is 3,617 bytes and its [gzip archive](dist/amm.wasm.gz)
-is 1,903 bytes. The module declares one initial 64 KiB page with no guest `memory.grow` and allows host-side growth to 512 pages as required by the pinned Alkanes runtime.
+The build runs `ra build contracts/amm` with the workspace compiler. It emits
+[WebAssembly](dist/amm.wasm) with an embedded [ABI](dist/abi.json), a
+[gzip archive](dist/amm.wasm.gz), a [TypeScript client](dist/client.ts),
+[Z3 obligations](dist/proof.smt2) and [checksums](dist/SHA256SUMS).
+The module starts with one 64 KiB page. The host can grow it to 512 pages.
 
 ## Interface
 
@@ -60,8 +59,23 @@ The host follows [alkanes-rs at ea38c87](https://github.com/kungfuflex/alkanes-r
 The linker in `src/vm/instance.rs` registers `env.__height(i32) -> ()`.
 It writes a little-endian u64 into the supplied ArrayBuffer.
 The load functions in `src/vm/host_functions.rs` return the destination
-pointer through `send_to_arraybuffer` in `src/vm/utils.rs`. The adapter checks
+pointer through `send_to_arraybuffer` in `src/vm/utils.rs`. The generated code checks
 these pointers and buffer lengths. Context sizes are bounded at 4,096 bytes.
+
+## Editing the example
+
+Set `FEE_FACTOR` to the input retained for pricing per 1,000 units. Its allowed
+range is 1 through 1,000. Swaps and quotes should use the same factor.
+`LOCKED_SHARES` must be a positive `u64`. Edit these constants in
+[src/main.rt](src/main.rt) and rebuild. The independent models and recorded
+blocks describe the original parameters.
+
+Each `pool::` call uses a `liquidity_pool` field and occupies one whole opcode
+handler. Forward the handler’s `u128` words in declaration order, then supply
+any constant required by the operation. The compiler limits `u128` to these
+interfaces. The contract can own one such pool because every share uses the
+same Alkane ID. The compiler rejects extra `transfer_self` calls and additional
+proof clauses on these handlers.
 
 ## Accounting
 
@@ -79,12 +93,17 @@ these pointers and buffer lengths. Context sizes are bounded at 4,096 bytes.
   minimum is taken. This preserves every acceptable mint. A limiting
   candidate that large would fail the supply cap.
 - Redeeming s shares consumes the incoming LP transfer, reduces supply
-  by s and releases floor(s × X / S) and floor(s × Y / S). The adapter
+  by s and releases floor(s × X / S) and floor(s × Y / S). The pool
   never returns the redeemed shares. Even the last circulating share
   cannot drain either reserve. A redemption yielding dust on either
   side reverts, so a tiny LP position may need to be combined with others.
 
 ## Verification scope
+
+The compiler generates 17 arithmetic checks from the six operations and their
+constants, including a check that swap and quote use the same fee. Try changing
+only the last argument of `pool::swap` to `998`. Z3 finds a counterexample for
+`swap.fee.1`. The following models check the default parameters independently.
 
 [Integer lemmas](math/amm.smt2) check 19 negated claims with Z3 over
 mathematical integers. These cover swap optimality and growth, square-root
@@ -99,8 +118,8 @@ offer would revert without transferring the deposit.
 [Bit-vector lemmas](math/limbs.smt2) check 15 negated claims about
 64-bit limbs, carry and borrow, four 32-bit partial products, and product
 widths through 240 bits. The runner rejects unknown results, unexpected
-satisfiability and missing checks. These proofs do not mechanically connect
-the mathematical model to the WAT, optimizer or chain state.
+satisfiability and missing checks. The proofs cover the arithmetic models.
+Execution tests check the emitted instructions and indexer behavior.
 
 [The host suite](tests/host.cjs) checks complete response bytes against a
 BigInt oracle, including every transfer, storage write and error. It uses
@@ -114,7 +133,7 @@ bounded. Full u112 input space is covered only by the stated model lemmas.
 
 [The block replay](tests/replay.cjs) feeds [14 recorded blocks](records/chain.json)
 to the bundled indexer, starting from an empty index. Bitcoin Core 29 accepted
-every transaction on a private regtest chain. The replay deploys two RT21 tokens
+every transaction on a private regtest chain. The replay deploys two copies of the token example
 and the pool, refunds an expired swap and one below its minimum, swaps both ways,
 adds liquidity with a refund of the excess, and redeems the seeder's shares.
 After each step it compares the pool's stored reserves with the indexer's own

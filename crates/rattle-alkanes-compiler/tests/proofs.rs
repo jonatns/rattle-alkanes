@@ -29,7 +29,7 @@ fn token_cap_negative_control() {
 
 #[test]
 fn amm_fee_negative_control() {
-    let source = templates::AMM_TEMPLATE;
+    let source = include_str!("fixtures/bounded_pool.rt");
     // Mutate both executable uses. Changing the shared constant would also
     // change the specification and no longer test the intended 997/1000 fee.
     let mutant = source

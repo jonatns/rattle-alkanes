@@ -20,8 +20,8 @@ fn cli_end_to_end_all_templates_and_verify() {
     let root = tempfile::tempdir().unwrap();
     for (tmpl, wasm_file) in [
         ("counter", "verified_counter.wasm"),
-        ("token", "aspane_token.wasm"),
-        ("amm", "constant_product_amm.wasm"),
+        ("token", "token.wasm"),
+        ("amm", "amm.wasm"),
     ] {
         let dir = root.path().join(tmpl);
         let st = Command::new(ra_bin())
@@ -29,6 +29,10 @@ fn cli_end_to_end_all_templates_and_verify() {
             .status()
             .unwrap();
         assert!(st.success(), "ra new failed for {tmpl}");
+        if tmpl == "token" {
+            let readme = fs::read_to_string(dir.join("README.md")).unwrap();
+            assert!(readme.contains("Capped Token"), "{readme}");
+        }
 
         let st = Command::new(ra_bin())
             .args(["fmt", "--check", dir.to_str().unwrap()])
@@ -122,12 +126,16 @@ alkane Quick {
     let tools = lines[1]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 6);
     assert!(tools.iter().any(|t| t["name"] == "audit_rattle"));
+    let templates_list = lines[2]["result"]["structuredContent"]["templates"]
+        .as_array()
+        .unwrap();
+    assert_eq!(templates_list.len(), 3);
     assert_eq!(
-        lines[2]["result"]["structuredContent"]["templates"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
+        templates_list
+            .iter()
+            .find(|t| t["id"] == "token")
+            .and_then(|t| t["title"].as_str()),
+        Some("Capped Token")
     );
     assert_eq!(lines[3]["result"]["structuredContent"]["ok"], true);
     assert_eq!(
@@ -280,7 +288,10 @@ fn deploy_plan_is_offline_deterministic_and_matches_build_bytes() {
     assert_eq!(plan["offline"], true);
     assert_eq!(plan["broadcast"], false);
     assert_eq!(plan["mainnet_ready"], false);
+    assert_eq!(plan["contract_name"], "Amm");
     assert_eq!(plan["cellpack"], json!([1, 0, 0]));
+    assert_eq!(plan["initializer"]["name"], "initialize");
+    assert_eq!(plan["initializer"]["parameters"], json!(["deadline"]));
     assert_eq!(plan["initializer"]["incoming_assets"], 2);
     assert!(!plan["external_gates"].as_array().unwrap().is_empty());
     let wasm = BASE64
@@ -309,14 +320,56 @@ fn deploy_plan_is_offline_deterministic_and_matches_build_bytes() {
         assert_eq!(row["fee_sats"], rate * (150 + witness));
     }
     assert!(run(dir.path(), &["build"]).status.success());
-    assert_eq!(
-        wasm,
-        fs::read(dir.path().join("dist/constant_product_amm.wasm")).unwrap()
-    );
-    assert_eq!(
-        gz,
-        fs::read(dir.path().join("dist/constant_product_amm.wasm.gz")).unwrap()
-    );
+    assert_eq!(wasm, fs::read(dir.path().join("dist/amm.wasm")).unwrap());
+    assert_eq!(gz, fs::read(dir.path().join("dist/amm.wasm.gz")).unwrap());
+}
+
+#[test]
+fn cli_verify_matches_checked_in_token_and_amm_dist_artifacts() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (rel_dir, wasm_name, template_src) in [
+        ("contracts/token", "token.wasm", templates::TOKEN_TEMPLATE),
+        ("contracts/amm", "amm.wasm", templates::AMM_TEMPLATE),
+    ] {
+        let contract_dir = repo_root.join(rel_dir);
+        let dist_wasm = contract_dir.join("dist").join(wasm_name);
+        let dist_gz = contract_dir.join("dist").join(format!("{wasm_name}.gz"));
+
+        let out = Command::new(ra_bin())
+            .args([
+                "verify",
+                dist_wasm.to_str().unwrap(),
+                contract_dir.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "ra verify failed for {rel_dir}: {out:?}"
+        );
+
+        let template_dir = project(template_src);
+        let out = Command::new(ra_bin())
+            .args([
+                "verify",
+                dist_wasm.to_str().unwrap(),
+                template_dir.path().to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "compiler template did not match {rel_dir}/dist/{wasm_name}: {out:?}"
+        );
+
+        let wasm_bytes = fs::read(&dist_wasm).unwrap();
+        let gz_bytes = fs::read(&dist_gz).unwrap();
+        let mut inflated = Vec::new();
+        GzDecoder::new(gz_bytes.as_slice())
+            .read_to_end(&mut inflated)
+            .unwrap();
+        assert_eq!(inflated, wasm_bytes, "gzip mismatch for {rel_dir}");
+    }
 }
 
 #[test]

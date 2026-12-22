@@ -7,7 +7,7 @@ use common::{failed, verdicts};
 use rattle_alkanes_compiler::{compile, format_source, templates};
 
 const TOKEN: &str = templates::TOKEN_TEMPLATE;
-const AMM: &str = templates::AMM_TEMPLATE;
+const AMM: &str = include_str!("fixtures/bounded_pool.rt");
 
 fn edit(source: &str, from: &str, to: &str) -> String {
     assert!(

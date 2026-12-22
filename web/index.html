@@ -119,6 +119,7 @@
             <div><dt>Reserve A</dt><dd id="compiledReserveA"></dd></div>
             <div><dt>Asset B</dt><dd id="assetB"></dd></div>
             <div><dt>Reserve B</dt><dd id="compiledReserveB"></dd></div>
+            <div><dt>LP supply</dt><dd id="compiledLpSupply"></dd></div>
             <div><dt>A × B</dt><dd id="compiledProduct"></dd></div>
           </dl>
           <details id="returnData" hidden><summary>Raw return value</summary><pre id="returnHex"></pre></details>
@@ -153,7 +154,7 @@
             <label>Reserve A<input id="seedA" inputmode="numeric" maxlength="39" value="20000000"></label>
             <label>Reserve B<input id="seedB" inputmode="numeric" maxlength="39" value="40000000"></label>
           </div>
-          <button id="seed" class="wide primary">Fund the pool</button>
+          <button id="seed" class="wide primary">Initialize pool</button>
           <div class="line"></div>
           <div class="fields">
             <label>Direction<select id="direction"><option value="0">A → B</option><option value="1">B → A</option></select></label>
@@ -164,15 +165,28 @@
           <input id="minimum" inputmode="numeric" maxlength="39" value="1">
           <button class="primary wide" id="swap">Swap</button>
           <dl><div><dt>Reserve A</dt><dd id="reserveA"></dd></div><div><dt>Reserve B</dt><dd id="reserveB"></dd></div>
+            <div><dt>LP supply</dt><dd id="lpSupply"></dd></div>
             <div><dt>A × B</dt><dd id="product"></dd></div><div><dt>Change in A × B</dt><dd id="delta"></dd></div></dl>
+          <details>
+            <summary>Liquidity</summary>
+            <div class="fields space">
+              <label>Add A<input id="addA" inputmode="numeric" maxlength="39" value="10000000"></label>
+              <label>Add B<input id="addB" inputmode="numeric" maxlength="39" value="20000000"></label>
+            </div>
+            <button id="addLiquidity" class="wide">Add liquidity</button>
+            <div class="line"></div>
+            <label class="block" for="removeShares">LP shares to redeem</label>
+            <input id="removeShares" inputmode="numeric" maxlength="39" value="1000000">
+            <button id="removeLiquidity" class="wide">Remove liquidity</button>
+          </details>
         </div>
         <div id="token" hidden>
-          <div class="stat" id="supply">0 RT21</div>
+          <div class="stat" id="supply">0 tokens</div>
           <div class="spread small"><span>Supply</span><span>21,000,000 cap</span></div>
           <progress id="progress" max="21000" value="0" aria-label="Issued token supply"></progress>
           <div class="spread">Mints <output id="counter">0 / 21,000</output></div>
           <button id="init" class="wide">Start the token</button>
-          <button id="mint" class="primary wide">Mint 1,000 RT21</button>
+          <button id="mint" class="primary wide">Mint 1,000 tokens</button>
           <button id="cap" class="wide">Test a mint at the cap</button>
         </div>
         <p id="receipt" class="note" role="status"></p>
@@ -180,6 +194,9 @@
       </section>
       <section class="panel">
         <div class="spread"><h2>Proofs</h2><button id="prove" class="primary">Prove with Z3</button></div>
+        <div class="tabs" id="proofTabs" aria-label="Proof source">
+          <button data-proof="math" aria-pressed="true">Independent math</button><button data-proof="compiler" aria-pressed="false">Compiler proof</button>
+        </div>
         <p id="proofGuide"></p>
         <p id="proofSummary" class="small" role="status"></p>
         <div id="claims"></div>

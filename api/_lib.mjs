@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { definition, spec, wasm } from '../mcp/catalog.mjs';
+import { compilerProof, definition, spec, wasm } from '../mcp/catalog.mjs';
 import { createHost } from '../mcp/host.mjs';
 import { prepareSmt, readClaims } from '../mcp/prove.mjs';
 import { checkArguments, compareBytes, decode, tools } from '../mcp/tools.mjs';
@@ -39,7 +39,7 @@ function enqueueZ3(fn) {
   return next;
 }
 
-export async function runZ3Wasm(source, builtin = false) {
+export async function runZ3Wasm(source, builtin = false, allowControls = true) {
   const { script, labels } = prepareSmt(source, builtin);
   const startedAt = Date.now();
   return enqueueZ3(async () => {
@@ -59,7 +59,7 @@ export async function runZ3Wasm(source, builtin = false) {
     } finally {
       Z3.del_context(ctx);
     }
-    return readClaims(String(output), labels, builtin);
+    return readClaims(String(output), labels, builtin, allowControls);
   });
 }
 
@@ -133,9 +133,16 @@ export function verifyBytecode(args = {}) {
 export async function proveMath(args = {}) {
   checkArguments(hostedTools, 'prove_math', args);
   const hasContract = args.contract !== undefined;
-  const claims = await runZ3Wasm(hasContract ? spec(args.contract) : args.smt2, hasContract);
+  if (!hasContract && args.kind !== undefined) throw Error('Use kind only with contract');
+  const kind = hasContract ? (args.kind ?? 'math') : null;
+  const source = hasContract
+    ? (kind === 'compiler' ? compilerProof(args.contract) : spec(args.contract))
+    : args.smt2;
+  if (!source) throw Error(`No ${kind} proof found for ${args.contract}`);
+  const claims = await runZ3Wasm(source, hasContract, kind !== 'compiler');
   return {
     contract: args.contract ?? null,
+    kind,
     claims,
     passed: hasContract ? claims.every(c => c.passed) : null,
   };

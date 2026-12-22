@@ -5,6 +5,9 @@
 //! atomic revert handling, scalar storage, `transfer_self`, and constant-product
 //! pool intrinsics. Zero external tools (no LLVM, Node, Python, or WAT).
 
+mod liquidity;
+mod wide;
+
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -235,7 +238,7 @@ fn mem(offset: u64, align: u32) -> MemArg {
 fn val_type(ty: Type) -> ValType {
     match ty {
         Type::U64 => ValType::I64,
-        Type::Bool | Type::Bytes => ValType::I32,
+        Type::Bool | Type::Bytes | Type::U128 => ValType::I32,
         Type::Void => unreachable!("void has no Wasm ValType"),
     }
 }
@@ -249,6 +252,7 @@ struct CodegenCtx<'a> {
     reply_len: u32,
     height_ptr: Option<u32>,
     has_pool: bool,
+    liquidity: Option<liquidity::Layout>,
     storage_layouts: Vec<StorageLayout>,
     storage_index: HashMap<String, usize>,
     err_ptrs: BTreeMap<String, u32>,
@@ -313,11 +317,11 @@ pub(crate) fn emit_audited_wasm(checked: &CheckedContract) -> Result<Emitted, Di
     })?;
 
     // Size the reply for the worst case: transfer count, all transfers,
-    // write count, every key/value with lengths, and a 96-byte pool result.
+    // write count, every key/value with lengths, and the largest pool result.
     // A long key or many dirty fields must never overwrite the static arena.
     let max_reply = 20
         + MAX_OUTGOING as usize * 48
-        + 96
+        + StorageType::LiquidityPool.byte_len() as usize
         + checked
             .contract
             .storage
@@ -342,7 +346,7 @@ pub(crate) fn emit_audited_wasm(checked: &CheckedContract) -> Result<Emitted, Di
     let mut storage_index = HashMap::new();
     let mut has_pool = false;
     for (idx, field) in checked.contract.storage.iter().enumerate() {
-        if field.ty == StorageType::PoolPair {
+        if matches!(field.ty, StorageType::PoolPair | StorageType::LiquidityPool) {
             has_pool = true;
         }
         let (_, key_ptr) = arena.alloc_prefixed(field.key.as_bytes());
@@ -363,6 +367,11 @@ pub(crate) fn emit_audited_wasm(checked: &CheckedContract) -> Result<Emitted, Di
         err_ptrs.insert(msg, len_ptr);
     }
 
+    let pool_memory = checked
+        .info
+        .pools
+        .lock
+        .map(|lock| liquidity::Memory::reserve(&mut arena, checked, lock));
     let ctx_base = (arena.cursor + 64).max(4096);
     let ctx_ptr = (ctx_base + 15) & !15;
     let ctx_len_ptr = ctx_ptr - 4;
@@ -395,6 +404,12 @@ pub(crate) fn emit_audited_wasm(checked: &CheckedContract) -> Result<Emitted, Di
     } else {
         (None, None)
     };
+
+    let liquidity = pool_memory.map(|memory| {
+        let wide = wide::Wide::new(next_fn, memory.scratch);
+        next_fn += wide.len();
+        liquidity::Layout { memory, wide }
+    });
 
     let pure_fns: Vec<&FnDef> = checked
         .contract
@@ -430,6 +445,7 @@ pub(crate) fn emit_audited_wasm(checked: &CheckedContract) -> Result<Emitted, Di
         reply_len,
         height_ptr,
         has_pool,
+        liquidity,
         storage_layouts,
         storage_index,
         err_ptrs,
@@ -497,6 +513,10 @@ pub(crate) fn emit_audited_wasm(checked: &CheckedContract) -> Result<Emitted, Di
         code.function(&emit_valid_asset(&ctx));
     }
 
+    if let Some(lp) = &ctx.liquidity {
+        lp.wide.emit(&mut types, &mut funcs, &mut code);
+    }
+
     // Pure helpers
     for f in &pure_fns {
         let ptypes: Vec<ValType> = f.params.iter().map(|(_, t, _)| val_type(*t)).collect();
@@ -508,7 +528,7 @@ pub(crate) fn emit_audited_wasm(checked: &CheckedContract) -> Result<Emitted, Di
 
     // Opcode handlers
     for f in &opcode_fns {
-        let ptypes: Vec<ValType> = f.params.iter().map(|_| ValType::I64).collect();
+        let ptypes: Vec<ValType> = f.params.iter().map(|(_, ty, _)| val_type(*ty)).collect();
         let ty_idx = types.intern(ptypes, vec![ValType::I32]);
         funcs.function(ty_idx);
         code.function(&emit_opcode_handler(&ctx, f)?);
@@ -723,6 +743,7 @@ struct Scope {
     // Handler-only state
     is_handler: bool,
     fn_ret: Type,
+    bytes_len: u32,
     out_count: u32,
     pool_consumed: u32,
     dirty_locals: Vec<u32>,
@@ -775,6 +796,7 @@ fn emit_pure_fn(ctx: &CodegenCtx, f: &FnDef) -> Result<Function, Diagnostic> {
         locals,
         is_handler: false,
         fn_ret: f.ret,
+        bytes_len: StorageType::PoolPair.byte_len(),
         out_count: 0,
         pool_consumed: 0,
         dirty_locals: Vec::new(),
@@ -806,11 +828,19 @@ fn emit_opcode_handler(ctx: &CodegenCtx, f: &FnDef) -> Result<Function, Diagnost
         locals,
         is_handler: true,
         fn_ret: f.ret,
+        bytes_len: StorageType::PoolPair.byte_len(),
         out_count,
         pool_consumed,
         dirty_locals,
         scalar_val_locals,
     };
+
+    if let Some(call) = ctx.checked.info.pools.calls.get(&f.name) {
+        scope.bytes_len = StorageType::LiquidityPool.byte_len();
+        let result = liquidity::emit(ctx, &mut e, &scope, call);
+        emit_finalize_reply(ctx, &mut e, &scope, f.ret, result);
+        return Ok(e.finish());
+    }
 
     // Enforce declared opcode preconditions at runtime so SMT assumptions match execution.
     for req in &f.requires {
@@ -969,21 +999,22 @@ fn emit_finalize_reply(
                 e.emit(I::I32Add);
                 e.emit(I::LocalSet(cursor));
             }
-            StorageType::PoolPair => {
+            StorageType::PoolPair | StorageType::LiquidityPool => {
+                let size = sl.field.ty.byte_len() as i32;
                 e.emit(I::LocalGet(cursor));
-                e.emit(I::I32Const(96));
+                e.emit(I::I32Const(size));
                 e.emit(I::I32Store(mem(0, 0)));
                 e.emit(I::LocalGet(cursor));
                 e.emit(I::I32Const(4));
                 e.emit(I::I32Add);
                 e.emit(I::I32Const(sl.val_ptr as i32));
-                e.emit(I::I32Const(96));
+                e.emit(I::I32Const(size));
                 e.emit(I::MemoryCopy {
                     src_mem: 0,
                     dst_mem: 0,
                 });
                 e.emit(I::LocalGet(cursor));
-                e.emit(I::I32Const(100));
+                e.emit(I::I32Const(4 + size));
                 e.emit(I::I32Add);
                 e.emit(I::LocalSet(cursor));
             }
@@ -1022,17 +1053,22 @@ fn emit_finalize_reply(
             e.emit(I::I32Add);
             e.emit(I::LocalSet(cursor));
         }
-        Type::Bytes => {
+        Type::U128 | Type::Bytes => {
+            let size = if ret_ty == Type::U128 {
+                16
+            } else {
+                scope.bytes_len as i32
+            };
             let rl = ret_local.unwrap();
             e.emit(I::LocalGet(cursor));
             e.emit(I::LocalGet(rl));
-            e.emit(I::I32Const(96));
+            e.emit(I::I32Const(size));
             e.emit(I::MemoryCopy {
                 src_mem: 0,
                 dst_mem: 0,
             });
             e.emit(I::LocalGet(cursor));
-            e.emit(I::I32Const(96));
+            e.emit(I::I32Const(size));
             e.emit(I::I32Add);
             e.emit(I::LocalSet(cursor));
         }
@@ -1415,13 +1451,7 @@ fn emit_expr(
             e.emit(I::If(BlockType::Empty));
             emit_fail_return(ctx, e, ERR_INVALID_STORAGE);
             e.emit(I::End);
-            e.emit(I::I32Const(sl.val_len_ptr as i32));
-            e.emit(I::I32Const(16));
-            e.emit(I::I32Store(mem(0, 2)));
-            e.emit(I::I32Const(sl.key_ptr as i32));
-            e.emit(I::I32Const(sl.val_ptr as i32));
-            e.emit(I::Call(ctx.fn_storage_load));
-            e.emit(I::Drop);
+            emit_storage_load(ctx, e, sl, ERR_INVALID_STORAGE);
             e.emit(I::I32Const(sl.val_ptr as i32));
             e.emit(I::Call(ctx.fn_fits_u64));
             e.emit(I::I32Eqz);
@@ -1511,6 +1541,30 @@ fn emit_pool_validate_reserves(
     }
 }
 
+// The host must fill the requested buffer and preserve its length. Re-arm
+// the length on every load, including after a rejected call on the same VM.
+fn emit_storage_load(ctx: &CodegenCtx, e: &mut FuncEmitter, sl: &StorageLayout, error: &str) {
+    let size = sl.field.ty.byte_len() as i32;
+    e.insns.extend([
+        I::I32Const(sl.val_len_ptr as i32),
+        I::I32Const(size),
+        I::I32Store(mem(0, 2)),
+        I::I32Const(sl.key_ptr as i32),
+        I::I32Const(sl.val_ptr as i32),
+        I::Call(ctx.fn_storage_load),
+        I::I32Const(sl.val_ptr as i32),
+        I::I32Ne,
+        I::I32Const(sl.val_len_ptr as i32),
+        I::I32Load(mem(0, 2)),
+        I::I32Const(size),
+        I::I32Ne,
+        I::I32Or,
+        I::If(BlockType::Empty),
+    ]);
+    emit_fail_return(ctx, e, error);
+    e.emit(I::End);
+}
+
 fn emit_pool_load(
     ctx: &CodegenCtx,
     e: &mut FuncEmitter,
@@ -1529,13 +1583,7 @@ fn emit_pool_load(
     e.emit(I::If(BlockType::Empty));
     emit_fail_return(ctx, e, ERR_INVALID_POOL);
     e.emit(I::End);
-    e.emit(I::I32Const(sl.val_len_ptr as i32));
-    e.emit(I::I32Const(96));
-    e.emit(I::I32Store(mem(0, 2)));
-    e.emit(I::I32Const(sl.key_ptr as i32));
-    e.emit(I::I32Const(sl.val_ptr as i32));
-    e.emit(I::Call(ctx.fn_storage_load));
-    e.emit(I::Drop);
+    emit_storage_load(ctx, e, sl, ERR_INVALID_POOL);
     e.emit(I::End);
     emit_pool_validate_reserves(ctx, e, sl.val_ptr, max_reserve_local);
 }
@@ -1943,7 +1991,16 @@ fn emit_execute(ctx: &CodegenCtx, opcode_fns: &[&FnDef]) -> Function {
     e.emit(I::I32Store(mem(0, 2)));
     e.emit(I::I32Const(ctx.ctx_ptr as i32));
     e.emit(I::Call(ctx.fn_ctx_load));
-    e.emit(I::Drop);
+    e.emit(I::I32Const(ctx.ctx_ptr as i32));
+    e.emit(I::I32Ne);
+    e.emit(I::I32Const(ctx.ctx_len_ptr as i32));
+    e.emit(I::I32Load(mem(0, 2)));
+    e.emit(I::LocalGet(len));
+    e.emit(I::I32Ne);
+    e.emit(I::I32Or);
+    e.emit(I::If(BlockType::Empty));
+    emit_fail_return(ctx, &mut e, ERR_INVALID_INPUT);
+    e.emit(I::End);
 
     e.emit(I::I32Const(ctx.ctx_ptr as i32));
     e.emit(I::LocalGet(len));
@@ -2025,7 +2082,25 @@ fn emit_execute(ctx: &CodegenCtx, opcode_fns: &[&FnDef]) -> Function {
         e.emit(I::LocalGet(end));
         e.emit(I::I32GtU);
         e.emit(I::If(BlockType::Empty));
-        emit_fail_return(ctx, &mut e, ERR_INVALID_INPUT);
+        if ctx
+            .checked
+            .info
+            .pools
+            .calls
+            .get(&f.name)
+            .is_some_and(|call| matches!(call.op, crate::liquidity::PoolOp::Initialize(_)))
+        {
+            // A CREATE with just the initializer opcode omits the optional
+            // deadline. Its one missing word fits in the reserved context.
+            e.emit(I::LocalGet(end));
+            e.emit(I::I32Const(0));
+            e.emit(I::I32Const(16));
+            e.emit(I::MemoryFill(0));
+            e.emit(I::LocalGet(end));
+            e.emit(I::LocalSet(scan));
+        } else {
+            emit_fail_return(ctx, &mut e, ERR_INVALID_INPUT);
+        }
         e.emit(I::End);
 
         e.emit(I::Block(BlockType::Empty));
@@ -2049,8 +2124,12 @@ fn emit_execute(ctx: &CodegenCtx, opcode_fns: &[&FnDef]) -> Function {
         e.emit(I::End);
         e.emit(I::End);
 
-        // Validate and push positional u64 arguments.
-        for p in 0..nparams {
+        // Scalar arguments must fit u64. Liquidity operations receive a
+        // pointer to the full, bounds-checked 16-byte calldata word.
+        for (p, (_, ty, _)) in f.params.iter().enumerate() {
+            if *ty == Type::U128 {
+                continue;
+            }
             let arg_off = 16 + 16 * p;
             e.emit(I::LocalGet(args));
             e.emit(I::I32Const(arg_off as i32));
@@ -2061,10 +2140,15 @@ fn emit_execute(ctx: &CodegenCtx, opcode_fns: &[&FnDef]) -> Function {
             emit_fail_return(ctx, &mut e, ERR_INVALID_INPUT);
             e.emit(I::End);
         }
-        for p in 0..nparams {
-            let arg_off = (16 + 16 * p) as u64;
+        for (p, (_, ty, _)) in f.params.iter().enumerate() {
+            let arg_off = 16 + 16 * p;
             e.emit(I::LocalGet(args));
-            e.emit(I::I64Load(mem(arg_off, 3)));
+            if *ty == Type::U128 {
+                e.emit(I::I32Const(arg_off as i32));
+                e.emit(I::I32Add);
+            } else {
+                e.emit(I::I64Load(mem(arg_off as u64, 3)));
+            }
         }
 
         e.emit(I::Call(handler_idx));

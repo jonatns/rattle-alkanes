@@ -506,9 +506,9 @@ mod tests {
                 assert_eq!(refuted, ["guarded.compiled.1"]);
             }
         }
-        // The AMM's 997 fee numerator becomes 996 in the bytes only.
+        // The bounded pool fixture's 997 fee numerator becomes 996 in the bytes only.
         let fee = patch(&[0x42, 0xe5, 0x07], &[0x42, 0xe4, 0x07]);
-        if let Some(refuted) = refuted(templates::AMM_TEMPLATE, fee) {
+        if let Some(refuted) = refuted(include_str!("../tests/fixtures/bounded_pool.rt"), fee) {
             assert_eq!(refuted, ["quote_math.compiled.1"]);
         }
     }

@@ -18,6 +18,7 @@ pub struct CheckedContract {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CheckedInfo {
     pub types: HashMap<usize, Type>,
+    pub pools: crate::liquidity::Pools,
     pub uses_height: bool,
     pub errors: BTreeSet<String>,
 }
@@ -101,11 +102,11 @@ pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
                 ));
             }
             for (pname, pty, pspan) in &func.params {
-                if *pty != Type::U64 {
+                if !matches!(pty, Type::U64 | Type::U128) {
                     return Err(Diagnostic::new(
                         *pspan,
                         format!(
-                            "opcode parameter `{pname}` must have type `u64`, found `{}`",
+                            "opcode parameter `{pname}` must have type `u64` or a liquidity operation's `u128`, found `{}`",
                             pty.rt_name()
                         ),
                     ));
@@ -180,8 +181,23 @@ pub fn check(contract: Contract) -> Result<CheckedContract, Diagnostic> {
 
     let mut info = CheckedInfo::default();
     for func in &checked.contract.functions {
-        check_function(&checked, func, &mut info)?;
+        if let Some(call) = crate::liquidity::check_call(&checked, func)? {
+            if call.op.mutates() {
+                info.uses_height = true;
+                info.errors.insert("expired".into());
+            }
+            info.pools.insert(func, call)?;
+        } else {
+            if func.ret == Type::U128 || func.params.iter().any(|(_, ty, _)| *ty == Type::U128) {
+                return Err(Diagnostic::new(
+                    func.span,
+                    "u128 words require a single liquidity pool operation",
+                ));
+            }
+            check_function(&checked, func, &mut info)?;
+        }
     }
+    info.pools.validate(&checked.contract)?;
     check_pure_cycles(&checked)?;
     checked.info = info;
 
@@ -357,6 +373,17 @@ fn check_block(
                 }
             }
             Stmt::TransferSelf { amount, span } => {
+                if ctx
+                    .contract
+                    .storage
+                    .iter()
+                    .any(|field| field.ty == StorageType::LiquidityPool)
+                {
+                    return Err(Diagnostic::new(
+                        *span,
+                        "only liquidity operations can issue pool shares",
+                    ));
+                }
                 if is_pure {
                     return Err(Diagnostic::new(
                         *span,
@@ -514,6 +541,12 @@ fn check_expr(
             Ok(ty)
         }
         Expr::Call { name, args, span } => {
+            if name.starts_with("pool::") {
+                return Err(Diagnostic::new(
+                    *span,
+                    "a liquidity operation must be the only expression in its opcode handler",
+                ));
+            }
             let Some((params, ret, target_is_pure)) = ctx.fn_sigs.get(name) else {
                 return Err(Diagnostic::new(*span, format!("unknown function `{name}`")));
             };

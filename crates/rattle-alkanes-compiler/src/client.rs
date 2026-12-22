@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use crate::ast::{Contract, Type};
+use crate::ast::{Contract, StorageType, Type};
 
 pub fn generate_client_ts(contract: &Contract) -> String {
     let mut out = String::new();
@@ -42,6 +42,21 @@ pub fn generate_client_ts(contract: &Contract) -> String {
     let _ = writeln!(out, "  return value;");
     let _ = writeln!(out, "}}");
     let _ = writeln!(out);
+    let liquidity = contract
+        .storage
+        .iter()
+        .any(|s| s.ty == StorageType::LiquidityPool);
+    if liquidity {
+        out.push_str(
+            r#"export function toU128Word(value: bigint | number): bigint {
+  if (typeof value === 'number') return toU64Word(value);
+  if (value < 0n || value >= (1n << 128n)) throw new RangeError('Value outside u128 range');
+  return value;
+}
+
+"#,
+        );
+    }
     let _ = writeln!(
         out,
         "export function decodeU128LE(bytes: Uint8Array, offset = 0): bigint {{"
@@ -61,36 +76,51 @@ pub fn generate_client_ts(contract: &Contract) -> String {
     let _ = writeln!(out, "}}");
     let _ = writeln!(out);
 
-    let _ = writeln!(out, "export interface PoolState {{");
-    let _ = writeln!(out, "  assetA: {{ block: bigint; tx: bigint }};");
-    let _ = writeln!(out, "  reserveA: bigint;");
-    let _ = writeln!(out, "  assetB: {{ block: bigint; tx: bigint }};");
-    let _ = writeln!(out, "  reserveB: bigint;");
-    let _ = writeln!(out, "}}");
-    let _ = writeln!(out);
-
-    let _ = writeln!(
-        out,
-        "export function decodePoolState(bytes: Uint8Array): PoolState {{"
-    );
-    let _ = writeln!(
-        out,
-        "  if (bytes.length !== 96) throw new Error('Expected 96-byte pool state');"
-    );
-    let _ = writeln!(out, "  return {{");
-    let _ = writeln!(
-        out,
-        "    assetA: {{ block: decodeU128LE(bytes, 0), tx: decodeU128LE(bytes, 16) }},"
-    );
-    let _ = writeln!(out, "    reserveA: decodeU128LE(bytes, 32),");
-    let _ = writeln!(
-        out,
-        "    assetB: {{ block: decodeU128LE(bytes, 48), tx: decodeU128LE(bytes, 64) }},"
-    );
-    let _ = writeln!(out, "    reserveB: decodeU128LE(bytes, 80),");
-    let _ = writeln!(out, "  }};");
-    let _ = writeln!(out, "}}");
-    let _ = writeln!(out);
+    let bounded = contract
+        .storage
+        .iter()
+        .any(|s| s.ty == StorageType::PoolPair);
+    if bounded || liquidity {
+        out.push_str(
+            r#"export interface PoolState {
+  assetA: { block: bigint; tx: bigint };
+  reserveA: bigint;
+  assetB: { block: bigint; tx: bigint };
+  reserveB: bigint;
+"#,
+        );
+        if liquidity {
+            let optional = if bounded { "?" } else { "" };
+            let _ = writeln!(out, "  lpSupply{optional}: bigint;");
+        }
+        out.push_str("}\n\nexport function decodePoolState(bytes: Uint8Array): PoolState {\n");
+        let sizes = match (bounded, liquidity) {
+            (true, true) => "96, 112",
+            (true, false) => "96",
+            _ => "112",
+        };
+        let _ = writeln!(
+            out,
+            "  if (![{}].includes(bytes.length)) throw new Error('Invalid pool state length');",
+            sizes
+        );
+        out.push_str(
+            r#"  return {
+    assetA: { block: decodeU128LE(bytes, 0), tx: decodeU128LE(bytes, 16) },
+    reserveA: decodeU128LE(bytes, 32),
+    assetB: { block: decodeU128LE(bytes, 48), tx: decodeU128LE(bytes, 64) },
+    reserveB: decodeU128LE(bytes, 80),
+"#,
+        );
+        if liquidity && bounded {
+            out.push_str(
+                "    ...(bytes.length === 112 ? { lpSupply: decodeU128LE(bytes, 96) } : {}),\n",
+            );
+        } else if liquidity {
+            out.push_str("    lpSupply: decodeU128LE(bytes, 96),\n");
+        }
+        out.push_str("  };\n}\n\n");
+    }
 
     let _ = writeln!(out, "export const OPCODES = {{");
     for f in contract.functions.iter().filter(|f| f.opcode.is_some()) {
@@ -110,7 +140,13 @@ pub fn generate_client_ts(contract: &Contract) -> String {
         let args: Vec<String> = f
             .params
             .iter()
-            .map(|(n, _, _)| format!("toU64Word({n})"))
+            .map(|(n, ty, _)| {
+                if *ty == Type::U128 {
+                    format!("toU128Word({n})")
+                } else {
+                    format!("toU64Word({n})")
+                }
+            })
             .collect();
         let list = if args.is_empty() {
             format!("[{op}n]")
@@ -133,7 +169,7 @@ pub fn generate_client_ts(contract: &Contract) -> String {
             Type::Void => {
                 let _ = writeln!(out, "  {}(_bytes: Uint8Array): void {{}},", f.name);
             }
-            Type::U64 => {
+            Type::U64 | Type::U128 => {
                 let _ = writeln!(
                     out,
                     "  {}(bytes: Uint8Array): bigint {{ return decodeU128LE(bytes, 0); }},",
@@ -150,7 +186,7 @@ pub fn generate_client_ts(contract: &Contract) -> String {
             Type::Bytes => {
                 let _ = writeln!(
                     out,
-                    "  {}(bytes: Uint8Array): PoolState | Uint8Array {{ return bytes.length === 96 ? decodePoolState(bytes) : bytes; }},",
+                    "  {}(bytes: Uint8Array): PoolState {{ return decodePoolState(bytes); }},",
                     f.name
                 );
             }

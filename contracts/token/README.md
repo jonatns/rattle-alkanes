@@ -1,8 +1,8 @@
-# Rattle 21 token (RT21)
+# Fixed-Cap Alkanes Token
 
-Build and test an Alkanes token on Bitcoin using a supply rule proved in [Rattle](src/main.rt). **RT21** includes the [compiled WASM](dist/rt21.wasm), an [Alkanes adapter](adapter.wat), an offline Bitcoin transaction builder, and a reproducible regtest deployment.
+This [example](src/main.rt) starts at zero and mints 1,000 tokens per call until the supply reaches 21 million. The compiler builds the same source in the browser and with `ra build contracts/token`. The package includes the [WebAssembly](dist/token.wasm), an offline Bitcoin PSBT builder and a local regtest deployment.
 
-**Experimental and unaudited.** The proof covers the supply rule. The WASM toolchain and adapter are tested separately. No public token has been issued by this experiment.
+**Experimental and unaudited.** Z3 checks the source-level supply claims and compiled helper equivalence, while the host ABI, indexer replay, and Bitcoin transaction tools are tested separately. No public token has been issued by this example.
 
 [Deployment guide](DEPLOY.md) · [Contract ABI](dist/abi.json) · [Test results](records/tests.log) · [Checksums](dist/SHA256SUMS)
 
@@ -12,74 +12,72 @@ Build and test an Alkanes token on Bitcoin using a supply rule proved in [Rattle
 | --- | --- |
 | Initial supply | Zero |
 | Mint access | Public from initialization |
-| Mint size | 1,000 RT21 per successful call |
-| Cap | 21,000 successful calls, 21,000,000 RT21 |
-| Display convention | 8 decimals, so 1 RT21 is 100,000,000 units |
+| Mint size | 1,000 tokens per successful call (100,000,000,000 raw units) |
+| Cap | 21,000 successful calls, 21,000,000 tokens |
+| Display convention | 8 decimals, so 1 token is 100,000,000 raw units |
 | Supply in raw units at cap | 2,100,000,000,000,000 |
+| Name / symbol metadata | None (example omits branding opcodes) |
 | Administrator | None |
 | Upgrade, pause, burn or supply reset | No such methods |
 
-The limit applies to a single deployed Alkane ID. Anyone may deploy another copy with the same name and symbol. Publish the confirmed ID and reveal transaction ID. Anyone can mint repeatedly, including multiple calls in a single transaction. There is no per-address, per-block or per-transaction throttle. The contract charges no mint price. Bitcoin transaction fees apply.
+The limit applies to a single deployed Alkane ID. Anyone may deploy another copy. Publish the confirmed ID and reveal transaction ID for any deployment you intend to identify. Anyone can mint repeatedly, including multiple calls in a single transaction. There is no per-address, per-block or per-transaction throttle. Minting only costs the Bitcoin transaction fee.
 
 ## Run the tests
 
-Use Node.js 24 with npm. Run these commands from the repository root.
+Use Node.js (>= 22) with npm. Run these commands from the repository root.
 
     npm ci --ignore-scripts
     npm run token:test
 
-The replay is offline after dependency installation. It checks the exact wasm, all 21,000 sequential mints and cap rejection in a direct WASM host, three mined regtest blocks against the bundled Alkanes indexer, metadata, invalid inputs, and Bitcoin transaction preparation. Only the boundary simulations insert artificial near-cap storage. The block replay begins with an empty index and reads the contract from the reveal witness. See records/tests.log and records/blocks.json.
+The replay is offline after dependency installation. It checks the exact WASM checksums, all 21,000 sequential mints and cap rejection in a direct WASM host, trailing zero-padding acceptance, high-word and malformed-context rejection, three mined regtest blocks against the bundled Alkanes indexer, invalid inputs, and offline Bitcoin PSBT preparation. Only the boundary simulations insert artificial near-cap or corrupted storage. The block replay begins with an empty index and reads the contract from the reveal witness. See [records/tests.log](records/tests.log) and [records/blocks.json](records/blocks.json).
 
-For a fresh, signed local deployment, put the Bitcoin Core 29 binaries bitcoind and bitcoin-cli on PATH on Linux, then run
+For a fresh, signed local deployment, put Bitcoin Core `bitcoind` and `bitcoin-cli` on `PATH`, then run:
 
     npm run token:regtest
     npm run token:test
 
-This uses a new temporary data directory, loopback RPC, disabled P2P networking, a disposable wallet, and coins mined on regtest. It regenerates records/blocks.json. The three blocks start at actual regtest height 105. The test feeds their bytes to the bundled mainnet-configured indexer at logical heights 880000–880002 to enable Alkanes. The pinned indexer gives the deployment local ID 2:1. That ID is not a prediction for any other chain. The first mint was credited at output zero. At a test fee rate of 2 sat/vB the deployment cost 1,074 test sats in fees, and minting cost 338 test sats. Figures exclude the returned postage and are not live fee estimates.
+This uses a new temporary data directory, loopback RPC, disabled P2P networking, a disposable wallet, and coins mined on regtest. It regenerates [records/blocks.json](records/blocks.json). The three blocks start at actual regtest height 105. The test feeds their bytes to the bundled mainnet-configured indexer at logical heights 880000–880002 to enable Alkanes. The pinned indexer gives the deployment local ID `2:1`. That ID is not a prediction for any other chain. The first mint was credited at output zero. At a test fee rate of 2 sat/vB the deployment cost 1,332 test sats in fees (306 sat commit + 1,026 sat reveal), and minting cost 338 test sats. Figures exclude the returned postage and are not live fee estimates.
 
 ## Interfaces
 
-The deployment cellpack is [1,0,0] and each mint uses [2,N,77], where N comes from the indexed CREATE trace. Standard transfers happen through the Alkanes output ledger. The contract rejects attached assets, unknown opcodes and nonzero extra arguments. It accepts trailing zero padding from the protostone encoding. Minting emits the running contract's own ID, never a hardcoded ID.
+The deployment cellpack is `[1,0,0]` and each mint uses `[2,N,77]`, where `N` comes from the indexed CREATE trace. Standard transfers happen through the Alkanes output ledger. The contract rejects attached assets, unknown opcodes, oversized high-word opcodes, and nonzero extra arguments. It accepts trailing zero padding from the protostone encoding. Minting emits the running contract's own ID, never a hardcoded ID.
 
 | Opcode | Method | Result |
 | ---: | --- | --- |
-| 0 | initialize | One-time, records zero, no transfers |
-| 77 | mint_tokens | Transfers exactly 100,000,000,000 units or reverts |
-| 99 / 100 | get_name / get_symbol | ASCII strings |
-| 101 | get_total_supply | Current issuance in raw units |
-| 102 | get_cap | 21,000 calls |
-| 103 | get_minted | Successful call count |
-| 104 | get_value_per_mint | 100,000,000,000 units |
-| 105 | get_max_supply | 2,100,000,000,000,000 units |
-| 1000 | get_data | Empty byte array |
+| 0 | `initialize` | One-time, records zero, no transfers |
+| 77 | `mint` | Transfers exactly 100,000,000,000 units or reverts |
+| 101 | `total_supply` | Current issuance in raw units |
+| 102 | `cap` | 21,000 calls |
+| 103 | `minted` | Successful call count |
+| 104 | `mint_amount` | 100,000,000,000 units |
+| 105 | `max_supply` | 2,100,000,000,000,000 units |
 
-Numeric queries return 16-byte little-endian integers. The storage key is /supply. Metadata is available via __meta and dist/abi.json. The pinned protorune balance response contains a generic divisibility field equal to 1. Display these raw balances with the [Alkanes SDK convention of eight decimals](https://github.com/kungfuflex/alkanes-rs/blob/ea38c878931ff4b6dd64dd011962f2203d6e0a35/ts-sdk/src/utils/amounts.ts). Check your wallet's display before a public launch.
+Numeric queries return 16-byte little-endian integers (`u128`). The storage key is `/supply`. ABI metadata is available via `__meta` and [dist/abi.json](dist/abi.json). The contract intentionally omits name, symbol, and arbitrary data opcodes. Display raw balances with the [Alkanes SDK convention of eight decimals](https://github.com/kungfuflex/alkanes-rs/blob/ea38c878931ff4b6dd64dd011962f2203d6e0a35/ts-sdk/src/utils/amounts.ts), and check your wallet's display before any live deployment.
 
-## What the proof covers
+## What the proofs cover
 
-The [Rattle source](src/main.rt) uses u64 for the state transition. The adapter rejects nonzero high limbs and invalid or misaligned values before narrowing from u128. Rattle's native prover checked three properties for every input supply at or below the cap. The result stays under or at the cap, increases by exactly one mint when there is room, and otherwise stays unchanged. The adapter converts an unchanged result to a revert. The proof also rejects a deliberate overmint mutation. See records/proof.log and records/negative.log.
+The [contract source](src/main.rt) models supply in `u64` while the compiler's emitted WASM rejects malformed contexts, nonzero high 64-bit limbs in storage (`invalid storage`), oversized opcodes (`unknown opcode`), nonzero trailing calldata (`invalid input`), and out-of-range or misaligned values (`invalid supply`).
 
-The community backend generates a separate WASM module. tools/link.py extracts the compiled state transition and its pure arithmetic helper, then links them to adapter.wat. The adapter implements the host ABI, validation, storage, errors, metadata and issuance. The source proof does **not** extend through this backend, adapter, optimizer, Bitcoin scripts, indexer or wallet. These are experimental tools and have not undergone an independent audit. Review the complete package and test against your current indexer before putting value at risk.
+- `ra prove contracts/token` discharges 19 Z3 (`QF_NIA`) obligations synthesized into [dist/proof.smt2](dist/proof.smt2), covering `next_supply` overflow freedom, cap postconditions, compiled WASM helper equivalence (`next_supply.compiled.1`), `initialize` and `mint` postconditions, and the contract-wide conservation rule `transferred_self() == supply - old(supply)`.
+- [math/supply.smt2](math/supply.smt2) provides a small independent `QF_LIA` integer check of the supply transition.
+
+These proofs do **not** extend through the Bitcoin scripts, indexer, runtime host, or wallet. Review the complete package and test against your current indexer before putting value at risk.
 
 ## Rebuild from source
 
-Prebuilt binaries in dist are sufficient to run and deploy. For a rebuild use Linux x86-64 with AVX2, Bash, Python 3, sha256sum, Node 24.22.3 and the npm lockfile. Install the pinned independent releases into separate directories. The hashes below are of the release archives used here.
+Prebuilt binaries in `dist/` are sufficient to test and prepare plans. To rebuild directly with the workspace Rust compiler (`ra`) and verify proofs and tests from the repository root:
 
-- [Rattle compiler rattle-3237c1496](https://github.com/mikamika06/rattleup/releases/tag/rattle-3237c1496), rattle-x86_64-linux.tar.zst, SHA-256 71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
-- [Rattle WASM backend v0.1.0](https://github.com/mikamika06/rattle-wasm/releases/tag/v0.1.0), rattle-wasm-v0.1.0-x86_64-linux.tar.gz, SHA-256 f850ab252b619847315a3323addbf1b80893e7372665dde3297132023f85b10e
-
-[docker/Dockerfile.rattle](../../docker/Dockerfile.rattle) installs both. Otherwise set RATTLE_HOME to the extracted directory containing bin/rattle-run and RATTLE_WASM_HOME to the directory containing bin/rattle-wasm-build. Use isolated tooling with trusted source and caches.
-
-    npm ci --ignore-scripts
     npm run token:build
-    (cd contracts/token/dist && sha256sum -c SHA256SUMS)
+    cargo run --locked -p rattle-alkanes-cli --bin ra -- prove contracts/token
+    cargo run --locked -p rattle-alkanes-cli --bin ra -- test contracts/token
+    z3 -smt2 contracts/token/math/supply.smt2
+    (cd contracts/token/dist && shasum -a 256 -c SHA256SUMS)
     npm run token:test
 
-To rename the token edit token.json before rebuilding. File names stay the same. Changing the contract changes its hash, so regenerate the local deployment with npm run token:regtest before replaying tests and prepare a fresh plan. Existing deployments are immutable.
+Changing the contract changes its hash, so regenerate the local deployment with `npm run token:regtest` before replaying tests and prepare a fresh deployment plan. Existing deployments are immutable.
 
 ## Sources
 
-- [Anthropic Rattle research preview](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
-- [Alkanes source and protocol](https://github.com/kungfuflex/alkanes-rs/tree/ea38c878931ff4b6dd64dd011962f2203d6e0a35). The included historical indexer is prod_indexer/alkanes_v2.1.7_mainnet.wasm, renamed [../shared/fixtures/indexer.wasm](../shared/fixtures/indexer.wasm). Its hash is pinned in [../shared/engine.cjs](../shared/engine.cjs).
-- [Free-mint interface](https://github.com/kungfuflex/free-mint). RT21 uses a fixed public mint amount with no transaction-level quota.
+- [Alkanes source and protocol](https://github.com/kungfuflex/alkanes-rs/tree/ea38c878931ff4b6dd64dd011962f2203d6e0a35). The included historical indexer is `prod_indexer/alkanes_v2.1.7_mainnet.wasm`, renamed [../shared/fixtures/indexer.wasm](../shared/fixtures/indexer.wasm). Its hash is pinned in [../shared/engine.cjs](../shared/engine.cjs).
+- [Free-mint interface](https://github.com/kungfuflex/free-mint). This token uses a fixed public mint amount with no transaction-level quota.
 - See [notices](../../notices) for third-party credits and license information.

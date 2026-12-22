@@ -171,16 +171,18 @@ impl Parser {
         while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
             let (name, span) = self.expect_ident("storage field name")?;
             self.expect(&TokenKind::Colon, "`:`")?;
-            let (ty_name, ty_span) = self.expect_ident("storage type (`u64` or `pool_pair`)")?;
+            let (ty_name, ty_span) =
+                self.expect_ident("storage type (`u64`, `pool_pair` or `liquidity_pool`)")?;
             let ty = match ty_name.as_str() {
                 "u64" => StorageType::U64,
                 "pool_pair" => StorageType::PoolPair,
+                "liquidity_pool" => StorageType::LiquidityPool,
                 _ => {
                     return Err(Diagnostic::new(
                         ty_span,
                         format!("unsupported storage type `{ty_name}`"),
                     )
-                    .with_suggestion("use `u64` or `pool_pair`"));
+                    .with_suggestion("use `u64`, `pool_pair` or `liquidity_pool`"));
                 }
             };
             self.expect(&TokenKind::Eq, "`=`")?;
@@ -335,13 +337,14 @@ impl Parser {
             self.expect(&TokenKind::RParen, "`)`")?;
             return Ok(Type::Void);
         }
-        let (name, span) = self.expect_ident("type (`u64`, `bool`, `bytes`)")?;
+        let (name, span) = self.expect_ident("type (`u64`, `u128`, `bool`, `bytes`)")?;
         match name.as_str() {
             "u64" => Ok(Type::U64),
+            "u128" => Ok(Type::U128),
             "bool" => Ok(Type::Bool),
             "bytes" => Ok(Type::Bytes),
             _ => Err(Diagnostic::new(span, format!("unknown type `{name}`"))
-                .with_suggestion("supported types are `u64`, `bool`, `bytes`, or `()`")),
+                .with_suggestion("supported types are `u64`, `u128`, `bool`, `bytes`, or `()`")),
         }
     }
 
@@ -712,8 +715,20 @@ impl Parser {
                 self.advance(); // ::
                 let (method, mspan) = self.expect_ident("pool intrinsic")?;
                 self.expect(&TokenKind::LParen, "`(`")?;
-                let (field, _) = self.expect_ident("pool storage field name")?;
+                let (field, field_span) = self.expect_ident("pool storage field name")?;
                 let expr = match method.as_str() {
+                    "initialize" | "swap" | "quote" | "state" | "add_liquidity"
+                    | "remove_liquidity" => {
+                        let mut args = vec![Expr::Ident(field, field_span)];
+                        while self.eat(&TokenKind::Comma) {
+                            args.push(self.parse_expr()?);
+                        }
+                        Expr::Call {
+                            name: format!("pool::{method}"),
+                            args,
+                            span: tok.span,
+                        }
+                    }
                     "seed" => {
                         self.expect(&TokenKind::Comma, "`,`")?;
                         let max_reserve = self.parse_expr()?;
@@ -765,9 +780,7 @@ impl Parser {
                             mspan,
                             format!("unknown pool intrinsic `pool::{method}`"),
                         )
-                        .with_suggestion(
-                            "use `pool::seed`, `pool::swap_with`, `pool::quote_with`, or `pool::read_state`",
-                        ));
+                        .with_suggestion("check the pool operation and its storage type"));
                     }
                 };
                 self.expect(&TokenKind::RParen, "`)`")?;

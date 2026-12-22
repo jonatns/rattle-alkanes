@@ -2,6 +2,7 @@
 //! verified Alkanes smart contracts on Bitcoin.
 
 mod mcp;
+mod pool_checks;
 mod readiness;
 
 use std::fs;
@@ -127,7 +128,6 @@ pub struct ProofReport {
     pub total_claims: usize,
     pub unsat_claims: usize,
     pub claims: Vec<ClaimVerdict>,
-    pub upstream_rattle_native: String,
 }
 
 pub fn run() -> ExitCode {
@@ -267,20 +267,18 @@ fn cmd_build(dir: &Path) -> Result<CompileOutput, String> {
 
     fs::write(dist.join(&wasm_name), &out.wasm).map_err(|e| e.to_string())?;
     fs::write(dist.join(&gz_name), &gz).map_err(|e| e.to_string())?;
-    fs::write(
-        dist.join("abi.json"),
-        serde_json::to_string_pretty(&out.abi).map_err(|e| e.to_string())? + "\n",
-    )
-    .map_err(|e| e.to_string())?;
+    let abi = serde_json::to_string_pretty(&out.abi).map_err(|e| e.to_string())? + "\n";
+    fs::write(dist.join("abi.json"), &abi).map_err(|e| e.to_string())?;
     fs::write(dist.join("client.ts"), &out.client_ts).map_err(|e| e.to_string())?;
     fs::write(dist.join("proof.smt2"), &out.smt2).map_err(|e| e.to_string())?;
 
     let sums = format!(
-        "{}  {wasm_name}\n{}  {gz_name}\n{}  abi.json\n{}  proof.smt2\n",
+        "{}  {wasm_name}\n{}  {gz_name}\n{}  abi.json\n{}  proof.smt2\n{}  client.ts\n",
         out.sha256,
         sha256_hex(&gz),
-        sha256_hex((serde_json::to_string_pretty(&out.abi).unwrap() + "\n").as_bytes()),
+        sha256_hex(abi.as_bytes()),
         sha256_hex(out.smt2.as_bytes()),
+        sha256_hex(out.client_ts.as_bytes()),
     );
     fs::write(dist.join("SHA256SUMS"), sums).map_err(|e| e.to_string())?;
 
@@ -392,11 +390,6 @@ pub fn run_z3_on_smt(smt2: &str, obligations: &[ProofObligation]) -> Result<Proo
         return Err(format!("unexpected Z3 output: {extra}"));
     }
 
-    let upstream_rattle_native = match Command::new("rattle-run").arg("--version").output() {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        _ => "not installed on host (upstream Rattle binary is Linux x86-64 AVX2)".to_string(),
-    };
-
     Ok(ProofReport {
         ok: !obligations.is_empty() && unsat_claims == obligations.len(),
         solver: "z3 (QF_NIA)".to_string(),
@@ -404,7 +397,6 @@ pub fn run_z3_on_smt(smt2: &str, obligations: &[ProofObligation]) -> Result<Proo
         total_claims: obligations.len(),
         unsat_claims,
         claims,
-        upstream_rattle_native,
     })
 }
 
@@ -497,7 +489,16 @@ fn run_vm_checks(out: &CompileOutput, checks: &mut Vec<String>) -> Result<(), St
         .collect();
 
     // Template-aware behavioral verification suites.
-    if methods.contains_key("seed") && methods.contains_key("swap") && methods.contains_key("quote")
+    if methods.contains_key("initialize")
+        && methods.contains_key("swap")
+        && methods.contains_key("quote")
+        && methods.contains_key("add_liquidity")
+        && methods.contains_key("remove_liquidity")
+    {
+        pool_checks::run(&mut vm, &out.wasm, &methods, &mut check)?;
+    } else if methods.contains_key("seed")
+        && methods.contains_key("swap")
+        && methods.contains_key("quote")
     {
         let asset_a = AlkaneId { block: 2, tx: 1 };
         let asset_b = AlkaneId { block: 2, tx: 2 };
@@ -725,17 +726,12 @@ fn probe_tool(bin: &str, arg: &str) -> String {
 
 fn cmd_doctor() {
     println!("Rattle Alkanes CLI (`ra` v{})", env!("CARGO_PKG_VERSION"));
-    println!("  compiler     : built-in pure-Rust rattle-alkanes-compiler (zero LLVM/Node)");
+    println!("  compiler     : rattle-alkanes-compiler (Rust)");
     println!("  vm           : built-in pure-Rust wasmi Alkanes VM");
     println!("  z3           : {}", probe_tool("z3", "--version"));
     println!("  wasm-tools   : {}", probe_tool("wasm-tools", "--version"));
-    println!("  wasm-opt     : {}", probe_tool("wasm-opt", "--version"));
     println!(
         "  bitcoin-cli  : {}",
         probe_tool("bitcoin-cli", "--version")
-    );
-    println!(
-        "  rattle-run   : {} (optional upstream Linux x86-64 AVX2 prover)",
-        probe_tool("rattle-run", "--version")
     );
 }

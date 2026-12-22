@@ -96,7 +96,7 @@ function sqrt(n) {
 }
 
 function scenario(next) {
-  const token = payload('../token/dist/rt21');
+  const token = payload('../token/dist/token');
   const amm = payload('dist/amm');
   const e = new Engine();
   let previousHash,

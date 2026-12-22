@@ -51,6 +51,8 @@ impl std::error::Error for Diagnostic {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Type {
     U64,
+    /// Full-width calldata or result word for a liquidity operation.
+    U128,
     Bool,
     Bytes,
     Void,
@@ -59,7 +61,7 @@ pub enum Type {
 impl Type {
     pub fn abi_name(self) -> &'static str {
         match self {
-            Type::U64 => "u128",
+            Type::U64 | Type::U128 => "u128",
             Type::Bool => "bool",
             Type::Bytes => "Vec<u8>",
             Type::Void => "void",
@@ -69,6 +71,7 @@ impl Type {
     pub fn rt_name(self) -> &'static str {
         match self {
             Type::U64 => "u64",
+            Type::U128 => "u128",
             Type::Bool => "bool",
             Type::Bytes => "bytes",
             Type::Void => "()",
@@ -82,6 +85,8 @@ pub enum StorageType {
     U64,
     /// 96-byte Alkanes constant-product pool pair (`asset_a(32) | bal_a(16) | asset_b(32) | bal_b(16)`).
     PoolPair,
+    /// Two 48-byte transfers followed by 16 bytes of outstanding LP shares.
+    LiquidityPool,
 }
 
 impl StorageType {
@@ -89,6 +94,7 @@ impl StorageType {
         match self {
             StorageType::U64 => 16,
             StorageType::PoolPair => 96,
+            StorageType::LiquidityPool => 112,
         }
     }
 
@@ -96,6 +102,7 @@ impl StorageType {
         match self {
             StorageType::U64 => "u64",
             StorageType::PoolPair => "pool_pair",
+            StorageType::LiquidityPool => "liquidity_pool",
         }
     }
 }

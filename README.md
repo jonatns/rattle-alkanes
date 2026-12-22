@@ -4,7 +4,7 @@ Rattle Alkanes is a language and compiler for smart contracts on [Alkanes](https
 
 **Experimental and unaudited. Use test assets only.** See [mainnet readiness](docs/MAINNET_READINESS.md).
 
-The language draws on [Anthropic's Rattle](https://github.com/anthropics/rattle). The two languages share the `.rt` file extension but have different syntax and proof systems. The Rattle Alkanes compiler cannot compile upstream Rattle files.
+[Anthropic's Rattle](https://github.com/anthropics/rattle) inspired the language. Rattle Alkanes has its own syntax, proof rules and Rust compiler. The two languages use the same `.rt` extension and have separate toolchains.
 
 ## Start
 
@@ -21,7 +21,7 @@ ra build && ra prove && ra test
 
 ## Payout rules
 
-A token contract keeps a record of its supply, and separately tells Alkanes to pay tokens out. If those two disagree, the contract creates tokens it never recorded. State that they agree, once, for the whole contract:
+A token contract keeps a record of its supply, and separately tells Alkanes to pay tokens out. If those two disagree, the contract creates tokens it never recorded. The contract can require both numbers to agree on every call.
 
 ```rust
 alkane MyToken {
@@ -38,9 +38,9 @@ alkane MyToken {
 
 Both names work only inside `ensures`. Rules are checked before you deploy and add nothing to the contract's size.
 
-`ra prove` and `ra audit` fail if an opcode calls `transfer_self` and no rule mentions `transferred_self()`. They cannot tell whether your rule is strong enough: `transferred_self() >= 0` is accepted and protects nothing. Prefer an exact `==` like the one above.
+`ra prove` and `ra audit` fail if an opcode calls `transfer_self` and no rule mentions `transferred_self()`. They accept weak rules such as `transferred_self() >= 0`, which protects nothing. Prefer an exact `==` like the one above.
 
-Swaps need no rule of their own. For each `pool::swap_with`, `ra` checks that the product of the two reserves never shrinks and that the pricing function is only called with values it allows.
+The AMM uses `liquidity_pool`. Each handler calls one atomic operation. The compiler checks its incoming assets and parameter types and generates arithmetic claims for the operation. Only initialization and deposits can issue shares. See [the six operations](contracts/amm/README.md#interface).
 
 ## What `ra prove` checks
 
@@ -48,31 +48,40 @@ Swaps need no rule of their own. For each `pool::swap_with`, `ra` checks that th
 | --- | --- |
 | `ensures`, `contract_ensures`, `prove` | Your rules hold for every allowed input. |
 | `payout_rule` | A payout has no rule. This claim fails whenever the payout can be nonzero. |
-| `pool_product` | A swap never shrinks the reserve product. |
+| `pool`, `fee` | The liquidity model checks reserve growth, share accounting, rounding and the agreement between swaps and quotes. |
+| `pool_product` | A bounded `pool_pair` swap preserves the reserve product. |
 | `call_requires` | Each call meets the `requires` of the function it calls. |
 | `no_overflow`, `no_underflow`, `no_div_zero` | Helper arithmetic stays within 64 bits. |
 | `compiled` | The WebAssembly produced for a helper returns the value the other claims describe. |
 
 Every claim should come back `unsat`, meaning no counterexample exists. Anything else is a failure, including a claim Z3 cannot settle in 20 seconds.
 
-**Outside the proof:** the `compiled` check covers helper functions only, not opcodes, storage or transfers. `ra test` runs the finished contract in a small local VM, not a real Alkanes indexer. Neither replaces a replay against the indexer you will deploy to, or an independent audit.
+The `compiled` check covers pure scalar helpers. The AMM proofs cover the integer model. The generated handlers, wide arithmetic, storage writes and transfers need separate execution tests. `ra test` runs the finished contract in a local VM. Replay against the intended indexer and get an independent audit before risking funds.
 
-## Reference contracts
+## Example contracts
 
-Two finished contracts, built without `ra`, that the site and tests use.
+The CLI templates, browser compiler and checked-in builds use the same two source files.
 
-| Contract | Written in | Arithmetic proof |
+| Example | Source | Behavior |
 | --- | --- | --- |
-| [RT21 token](contracts/token/README.md) | Real Rattle, with a WebAssembly adapter | Rattle and Z3 |
-| [Constant-product AMM](contracts/amm/README.md) | WebAssembly text | Z3 |
+| [Capped token](contracts/token/README.md) | [token/src/main.rt](contracts/token/src/main.rt) | Fixed-size mints up to a cap. No name or ticker. |
+| [Constant-product AMM](contracts/amm/README.md) | [amm/src/main.rt](contracts/amm/src/main.rt) | Two assets, a 0.3% swap fee, liquidity shares, refunds and deadlines. |
 
-Both were deployed and used on a private Bitcoin regtest chain, and `npm test` replays those blocks through a local Alkanes indexer.
+Run these from the repository root to reproduce the examples with the workspace compiler.
+
+```sh
+npm run token:build
+npm run amm:build
+node tools/mainnet-preflight.mjs
+```
+
+Each build writes WebAssembly, gzip, the ABI, a TypeScript client, a Z3 script and checksums to its own `dist/`. Preflight rebuilds both in temporary directories and compares every file. `npm test` replays the private Bitcoin regtest blocks through the bundled Alkanes indexer.
 
 ## Browser and AI tools
 
-`node web/serve.mjs` starts a local site with the compiler, the reference contracts and a byte-for-byte verifier. [Vercel](vercel.json) hosts the same site.
+`node web/serve.mjs` starts a local site with the compiler, the examples and a byte-for-byte verifier. [Vercel](vercel.json) hosts the same site.
 
-There are two MCP servers. `ra mcp` compiles, proves and runs your own `.rt` files. `node mcp/server.mjs`, also served by the site at `/mcp`, covers the reference contracts.
+There are two MCP servers. `ra mcp` compiles, proves and runs your own `.rt` files. `node mcp/server.mjs`, also served by the site at `/mcp`, covers the examples.
 
 ## Develop
 
@@ -86,8 +95,8 @@ npm ci --ignore-scripts && npm test
 | Folder | Contents |
 | --- | --- |
 | [`crates/`](crates) | The compiler, `ra` CLI, test VM and browser build |
-| [`web/`](web), [`api/`](api), [`mcp/`](mcp) | Site, hosted API and reference contract tools |
-| [`contracts/`](contracts) | The two reference contracts and their shared test indexer |
+| [`web/`](web), [`api/`](api), [`mcp/`](mcp) | Site, hosted API and example contract tools |
+| [`contracts/`](contracts) | The two examples and their shared test indexer |
 | [`docs/`](docs) | Mainnet readiness and security review |
 
 See [notices](notices) for third-party credits.

@@ -19,7 +19,7 @@ fn imports(wasm: &[u8]) -> Vec<&str> {
 }
 
 #[test]
-fn canonical_contracts_keep_the_five_import_abi() {
+fn canonical_contracts_import_height_only_for_deadlines() {
     let templates = all_templates();
     assert_eq!(
         templates.iter().map(|t| t.id).collect::<Vec<_>>(),
@@ -36,7 +36,11 @@ fn canonical_contracts_keep_the_five_import_abi() {
         let out = compile(template.source).unwrap();
         assert!(out.audit.passed, "{:?}", out.audit.checks);
         assert_eq!(out.audit, audit_wasm(&out.wasm));
-        assert_eq!(imports(&out.wasm), expected);
+        let mut required = expected.clone();
+        if template.id == "amm" {
+            required.push("__height");
+        }
+        assert_eq!(imports(&out.wasm), required);
     }
     let out = compile(
         r#"alkane Time { #[opcode(0)] pub fn run(x: u64) {

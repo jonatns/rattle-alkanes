@@ -12,7 +12,7 @@ const empty = Buffer.alloc(0),
 const max = (1n << 112n) - 1n,
   word = (1n << 128n) - 1n,
   lock = 1000n;
-const full = 2_100_000_000_000_000n; // 21 million Aspane or frBTC, 8 decimals
+const full = 2_100_000_000_000_000n; // 21 million units at eight decimals
 const le = (n, size = 16) => {
   n = BigInt(n);
   assert(n >= 0n && n < 1n << BigInt(8 * size));
@@ -70,7 +70,19 @@ const wasm = new WebAssembly.Instance(new WebAssembly.Module(binary), {
   },
 });
 assert.deepEqual(JSON.parse(read(wasm.exports.__meta())), require('../dist/abi.json'));
-assert.deepEqual(require('../dist/abi.json'), require('../alkane.json'));
+const abi = require('../dist/abi.json');
+assert.equal(abi.contract, 'Amm');
+assert.deepEqual(abi.methods.map(({ opcode, name, params, returns }) => {
+  assert(params.every(p => p.type === 'u128'));
+  return [opcode, name, params.map(p => p.name), returns];
+}), [
+  [0, 'initialize', ['deadline'], 'void'],
+  [1, 'swap', ['min_out', 'deadline'], 'void'],
+  [2, 'state', [], 'Vec<u8>'],
+  [3, 'quote', ['dir', 'dx'], 'u128'],
+  [4, 'add_liquidity', ['min_shares', 'deadline'], 'void'],
+  [5, 'remove_liquidity', ['min_a', 'min_b', 'deadline'], 'void'],
+]);
 function check(c, state, expected, injected) {
   ctx = c;
   storage = state;

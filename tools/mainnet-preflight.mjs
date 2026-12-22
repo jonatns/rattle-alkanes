@@ -2,7 +2,8 @@
 // Local checks only. This command never opens a wallet, signs or broadcasts.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
@@ -12,10 +13,16 @@ import { runZ3 } from '../mcp/prove.mjs';
 
 // A missing build must fail the gate, so don't discover releases by listing dist/.
 const releases = [
-  { name: 'RT21 Token', path: 'contracts/token/dist/rt21.wasm', overhead: 299,
-    model: 'contracts/token/math/supply.smt2', unsat: 3, sat: 0 },
-  { name: 'Constant-Product AMM', path: 'contracts/amm/dist/amm.wasm', overhead: 436, limbs: true,
-    model: 'contracts/amm/math/amm.smt2', unsat: 19, sat: 3 },
+  {
+    id: 'token', name: 'Capped Token',
+    path: 'contracts/token/dist/token.wasm', source: 'contracts/token/src/main.rt',
+    overhead: 299, model: 'contracts/token/math/supply.smt2', unsat: 3, sat: 0,
+  },
+  {
+    id: 'amm', name: 'Constant-Product AMM',
+    path: 'contracts/amm/dist/amm.wasm', source: 'contracts/amm/src/main.rt',
+    overhead: 436, limbs: true, model: 'contracts/amm/math/amm.smt2', unsat: 19, sat: 3,
+  },
 ];
 const limbsPath = 'contracts/amm/math/limbs.smt2';
 const z3 = process.env.Z3 || (existsSync('/opt/homebrew/bin/z3') ? '/opt/homebrew/bin/z3' : 'z3');
@@ -120,12 +127,6 @@ function instruction(body) {
   }
   throw Error(`Unsupported WASM opcode 0x${op.toString(16)}`);
 }
-
-// Only this exact release omits a declared max. Its module-owned page cannot
-// grow under the six allowed host calls or the instructions above.
-const legacyOnePage = new Set([
-  'ef1293dacdaa51b5b10bc71c44ffe50606f4e6880b2863e51245538cb7e3ebe3',
-]);
 
 export function scanWasm(input) {
   const bytes = Buffer.from(input);
@@ -304,9 +305,73 @@ function runLimbs(source) {
   });
 }
 
+let cachedRa;
+function getRaBinary() {
+  if (!cachedRa) {
+    try {
+      const cargo = process.env.CARGO || 'cargo';
+      const output = execFileSync(
+        cargo,
+        ['build', '--locked', '--quiet', '--message-format=json', '-p', 'rattle-alkanes-cli', '--bin', 'ra'],
+        { cwd: root, encoding: 'utf8', timeout: 180000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      let executable;
+      for (const line of output.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        if (msg.reason === 'compiler-artifact' && msg.target?.name === 'ra' &&
+            msg.target?.kind?.includes('bin') && msg.executable) {
+          executable = msg.executable;
+        }
+      }
+      assert(executable, 'cargo build did not report the ra executable path');
+      cachedRa = { ok: true, bin: executable };
+    } catch (error) {
+      const detail = String(error.stderr || error.message).trim().slice(0, 400);
+      cachedRa = { ok: false, error: new Error(`Pinned ra build failed: ${detail}`) };
+    }
+  }
+  if (!cachedRa.ok) throw cachedRa.error;
+  return cachedRa.bin;
+}
+
+function verifyProvenance(release, dir, wasmName) {
+  const ra = getRaBinary();
+  const sourcePath = resolve(root, release.source);
+  const source = readFileSync(sourcePath);
+  const staging = mkdtempSync(join(tmpdir(), 'ra-preflight-'));
+  try {
+    mkdirSync(join(staging, 'src'));
+    writeFileSync(join(staging, 'src', 'main.rt'), source);
+    try {
+      execFileSync(ra, ['build', staging], {
+        cwd: root, encoding: 'utf8', timeout: 30000, killSignal: 'SIGKILL', stdio: 'pipe',
+      });
+    } catch (error) {
+      const detail = String(error.stderr || error.stdout || error.message).trim().slice(0, 400);
+      throw Error(`ra build failed for ${release.source}: ${detail}`);
+    }
+    const artifacts = [wasmName, wasmName + '.gz', 'abi.json', 'proof.smt2', 'client.ts', 'SHA256SUMS'];
+    for (const name of artifacts) {
+      const expected = readFileSync(join(staging, 'dist', name));
+      const actual = readFileSync(join(dir, name));
+      assert(actual.equals(expected), `${name} does not match fresh ra build of ${release.source}`);
+    }
+    return {
+      detail: `${release.source} reproduces ${artifacts.length} dist artifacts via cargo --locked`,
+      source: release.source,
+      sourceSha256: sha256(source),
+      compiler: 'cargo --locked (ra)',
+    };
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 function prove(path, unsat, sat, sums) {
-  const source = readFileSync(resolve(root, path), 'utf8');
-  if (sums) verifyHash(sums, 'proof.smt2', source);
+  const raw = readFileSync(resolve(root, path));
+  if (sums) verifyHash(sums, 'proof.smt2', raw);
+  const source = raw.toString('utf8');
   const results = path === limbsPath ? runLimbs(source) : runZ3(source, !sums);
   // Built-in counts and the position of every control are independent of
   // the model's own labels. A generated ra proof must disprove every query.
@@ -318,7 +383,8 @@ function prove(path, unsat, sat, sums) {
     assert(verdict === wanted, `${claim} returned ${verdict}, expected ${wanted}`);
     return { claim, verdict, expected: wanted };
   });
-  return { detail: `${theorems} unsat, ${sat} sat (negative controls)`, sha256: sha256(source), claims };
+  const detail = sat ? `${theorems} unsat, ${sat} sat (negative controls)` : `${theorems} unsat`;
+  return { detail, sha256: sha256(raw), claims };
 }
 
 function audit(path, release, known = new Map()) {
@@ -352,6 +418,10 @@ function audit(path, release, known = new Map()) {
     };
   });
 
+  if (release) {
+    check('Source provenance', () => verifyProvenance(release, dir, basename(file)));
+  }
+
   const scan = check('Static WASM safety', () => {
     assert(bytes, 'No WASM to scan');
     const info = scanWasm(bytes);
@@ -369,7 +439,7 @@ function audit(path, release, known = new Map()) {
   });
   check('Unknown opcode 999999', () => {
     assert(scan, 'Unsafe or unavailable WASM, execution blocked');
-    // RT21 must have valid supply storage to reach the dispatch failure.
+    // Supply fixture ensures contracts that read /supply early still reach opcode dispatch.
     const storage = { '/supply': '00'.repeat(16) };
     const result = runHost(bytes, { inputs: ['999999'], storage });
     assert(result.aborted && !result.ok, 'Expected abort');
@@ -382,15 +452,14 @@ function audit(path, release, known = new Map()) {
     return { detail: 'Aborted, 0 serialized transfers, 0 writes, unchanged host storage' };
   });
 
+  check('Z3 proof.smt2', () => {
+    assert(sums, 'Missing manifest for proof.smt2');
+    return prove(join(dir, 'proof.smt2'), undefined, 0, sums);
+  });
   if (reference) {
     check('Z3 ' + reference.model, () => prove(reference.model, reference.unsat, reference.sat));
     if (reference.limbs && existsSync(join(root, limbsPath)))
       check('Z3 ' + limbsPath, () => prove(limbsPath, 15, 0));
-  } else {
-    check('Z3 proof.smt2', () => {
-      assert(sums, 'Missing target manifest for proof.smt2');
-      return prove(join(dir, 'proof.smt2'), undefined, 0, sums);
-    });
   }
   return { name: release?.name ?? 'Target', path, sha256: bytes && sha256(bytes), gates };
 }

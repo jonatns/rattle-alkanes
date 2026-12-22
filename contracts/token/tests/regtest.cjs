@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { planFromCore } = require('../tools/core.cjs');
 const { check } = require('../tools/check.cjs');
 const { Engine, seqKey, prefix, supplyKey, u128 } = require('../../shared/engine.cjs');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rt21-regtest-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'token-regtest-'));
 const conf = ['-regtest', '-datadir=' + tmp, '-rpcport=' + randomInt(20000, 50000)];
 const rpc = (...args) => {
   const result = execFileSync('bitcoin-cli', [...conf, ...args.map(String)], {
@@ -77,7 +77,7 @@ try {
   const deploy = prepare('deploy', utxos[0]);
   const id = [2, Number(engine.get(seqKey).readBigUInt64LE()) - 1];
   console.log('deployment', id.join(':'), 'stored bytes', engine.get(prefix(id)).length);
-  assert.deepEqual(engine.get(prefix(id)), fs.readFileSync('dist/rt21.wasm.gz'));
+  assert.deepEqual(engine.get(prefix(id)), fs.readFileSync('dist/token.wasm.gz'));
   assert.deepEqual(engine.get(supplyKey(id)), u128(0));
   assert.deepEqual(engine.meta(id), require('../dist/abi.json'));
   const mint = prepare('mint', utxos[1], id.join(':'));
@@ -85,7 +85,7 @@ try {
   const entries = engine.outpoint(mint.walletTxid);
   console.log(
     'Mint output',
-    entries[0]?.rune?.symbol,
+    id.join(':'),
     'raw units',
     entries[0]?.balance?.lo?.toString(),
   );

@@ -1,5 +1,5 @@
 {
-  "contract": "RattleToken",
+  "contract": "Token",
   "methods": [
     {
       "name": "initialize",
@@ -8,58 +8,40 @@
       "returns": "void"
     },
     {
-      "name": "mint_tokens",
+      "name": "mint",
       "opcode": 77,
       "params": [],
       "returns": "void"
     },
     {
-      "name": "get_name",
-      "opcode": 99,
-      "params": [],
-      "returns": "String"
-    },
-    {
-      "name": "get_symbol",
-      "opcode": 100,
-      "params": [],
-      "returns": "String"
-    },
-    {
-      "name": "get_total_supply",
+      "name": "total_supply",
       "opcode": 101,
       "params": [],
       "returns": "u128"
     },
     {
-      "name": "get_cap",
+      "name": "cap",
       "opcode": 102,
       "params": [],
       "returns": "u128"
     },
     {
-      "name": "get_minted",
+      "name": "minted",
       "opcode": 103,
       "params": [],
       "returns": "u128"
     },
     {
-      "name": "get_value_per_mint",
+      "name": "mint_amount",
       "opcode": 104,
       "params": [],
       "returns": "u128"
     },
     {
-      "name": "get_max_supply",
+      "name": "max_supply",
       "opcode": 105,
       "params": [],
       "returns": "u128"
-    },
-    {
-      "name": "get_data",
-      "opcode": 1000,
-      "params": [],
-      "returns": "Vec<u8>"
     }
   ]
 }

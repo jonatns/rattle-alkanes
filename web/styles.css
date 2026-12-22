@@ -154,7 +154,8 @@ progress::-moz-progress-bar { background:var(--accent) }
 .claim small { display:block; margin-bottom:2px; font-size:13px }
 .claim code { flex-shrink:0; font-weight:600 }
 .claim code:not(.good,.bad) { color:var(--muted); font-weight:400 }
-#proofGuide { margin-top:14px; color:var(--muted) }
+#proofTabs,#proofGuide { margin-top:14px }
+#proofGuide { color:var(--muted) }
 #proofSummary { margin-top:10px }
 
 .tabs { flex-wrap:wrap; gap:4px }

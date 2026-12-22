@@ -25,7 +25,7 @@ fn p0_1_templates_and_reference_contracts_permit_512_page_indexer_growth() {
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for rel in [
-        "contracts/token/dist/rt21.wasm",
+        "contracts/token/dist/token.wasm",
         "contracts/amm/dist/amm.wasm",
     ] {
         let bytes = std::fs::read(root.join(rel)).unwrap();
@@ -237,10 +237,20 @@ fn p1_11_rejects_cycles_void_params_and_deep_nesting() {
 }
 
 #[test]
-fn p2_15_generated_client_ts_has_valid_commas_and_u64_guards() {
+fn p2_15_generated_client_ts_has_valid_commas_and_word_guards() {
     for tmpl in all_templates() {
         let out = compile(tmpl.source).unwrap();
-        assert!(out.client_ts.contains("export function toU64Word"));
+        if tmpl.id == "counter" {
+            assert!(out.client_ts.contains("export function toU64Word"));
+        } else {
+            assert!(
+                out.client_ts.contains("export function toU64Word")
+                    || out.client_ts.contains("export function toU128Word"),
+                "missing word range guard in {}:\n{}",
+                tmpl.id,
+                out.client_ts
+            );
+        }
         assert!(
             !out.client_ts.contains(": void {}\n  "),
             "missing trailing comma after void decoder in {}:\n{}",

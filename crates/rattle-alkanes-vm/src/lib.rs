@@ -564,9 +564,33 @@ mod tests {
     }
 
     #[test]
-    fn executes_compiled_aspane_token_and_enforces_21m_cap() {
+    fn executes_compiled_token_and_enforces_21m_cap() {
         let compiled = compile(templates::TOKEN_TEMPLATE).unwrap();
         let mut vm = AlkaneVm::new(&compiled.wasm).unwrap();
+        let meta: serde_json::Value = serde_json::from_str(&vm.meta_json().unwrap()).unwrap();
+        assert_eq!(meta["contract"], "Token");
+
+        // No branding/metadata opcodes 99 or 100.
+        for op in [99u128, 100] {
+            let r = vm
+                .execute(CallRequest {
+                    inputs: vec![op],
+                    ..Default::default()
+                })
+                .unwrap();
+            assert!(r.aborted);
+            assert_eq!(r.error_message.as_deref(), Some("unknown opcode"));
+        }
+
+        // Pre-initialize mint reverts.
+        let pre = vm
+            .execute(CallRequest {
+                inputs: vec![77],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(pre.aborted);
+        assert_eq!(pre.error_message.as_deref(), Some("not initialized"));
 
         assert!(
             vm.execute(CallRequest {
@@ -588,13 +612,22 @@ mod tests {
         assert_eq!(mint1.outgoing_alkanes[0].id, AlkaneId { block: 2, tx: 3 });
         assert_eq!(mint1.outgoing_alkanes[0].value, 100_000_000_000);
 
-        let sup = vm
-            .execute(CallRequest {
-                inputs: vec![101],
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(decode_u128_le(&sup.return_data), Some(100_000_000_000));
+        for (op, expected) in [
+            (101u128, 100_000_000_000u128),
+            (102, 21_000),
+            (103, 1),
+            (104, 100_000_000_000),
+            (105, 2_100_000_000_000_000),
+        ] {
+            let q = vm
+                .execute(CallRequest {
+                    inputs: vec![op],
+                    ..Default::default()
+                })
+                .unwrap();
+            assert!(q.ok);
+            assert_eq!(decode_u128_le(&q.return_data), Some(expected));
+        }
 
         // Synthetic full supply -> mint #21,001 MUST revert with zero outgoing transfers
         vm.storage_mut().insert(
@@ -616,14 +649,38 @@ mod tests {
     }
 
     #[test]
-    fn executes_compiled_amm_seed_quote_swap_and_slippage() {
+    fn executes_compiled_amm_lifecycle_deadlines_and_slippage() {
         let compiled = compile(templates::AMM_TEMPLATE).unwrap();
         let mut vm = AlkaneVm::new(&compiled.wasm).unwrap();
+        let meta: serde_json::Value = serde_json::from_str(&vm.meta_json().unwrap()).unwrap();
+        assert_eq!(meta["contract"], "Amm");
+
+        let me = AlkaneId { block: 2, tx: 3 };
         let asset_a = AlkaneId { block: 2, tx: 1 };
         let asset_b = AlkaneId { block: 2, tx: 2 };
 
-        // Seed pool with 20,000,000 A and 40,000,000 B.
-        let seed = vm
+        // Expired initialize deadline reverts.
+        let expired_init = vm
+            .execute(CallRequest {
+                inputs: vec![0, 879_999],
+                incoming_alkanes: vec![
+                    AlkaneTransfer {
+                        id: asset_a,
+                        value: 20_000_000,
+                    },
+                    AlkaneTransfer {
+                        id: asset_b,
+                        value: 45_000_000,
+                    },
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(expired_init.aborted);
+        assert_eq!(expired_init.error_message.as_deref(), Some("expired"));
+
+        // Initialize pool with omitted deadline: sqrt(20M * 45M) = 30M, minus 1000 lock.
+        let init = vm
             .execute(CallRequest {
                 inputs: vec![0],
                 incoming_alkanes: vec![
@@ -633,35 +690,74 @@ mod tests {
                     },
                     AlkaneTransfer {
                         id: asset_b,
-                        value: 40_000_000,
+                        value: 45_000_000,
                     },
                 ],
                 ..Default::default()
             })
             .unwrap();
-        assert!(seed.ok, "seed failed: {:?}", seed.error_message);
+        assert!(init.ok, "initialize failed: {:?}", init.error_message);
+        assert_eq!(
+            init.outgoing_alkanes,
+            vec![AlkaneTransfer {
+                id: me,
+                value: 29_999_000,
+            }]
+        );
 
-        // Double seed reverts.
-        let seed2 = vm
+        // Double initialize reverts.
+        let init2 = vm
             .execute(CallRequest {
                 inputs: vec![0],
                 incoming_alkanes: vec![
                     AlkaneTransfer {
                         id: asset_a,
-                        value: 1000,
+                        value: 10_000,
                     },
                     AlkaneTransfer {
                         id: asset_b,
-                        value: 1000,
+                        value: 10_000,
                     },
                 ],
                 ..Default::default()
             })
             .unwrap();
-        assert!(seed2.aborted);
-        assert_eq!(seed2.error_message.as_deref(), Some("already initialized"));
+        assert!(init2.aborted);
+        assert_eq!(init2.error_message.as_deref(), Some("already initialized"));
 
-        // Quote A -> B for 1,000,000 A.
+        // Add liquidity with excess B refunded.
+        let add = vm
+            .execute(CallRequest {
+                inputs: vec![4, 3_000_000, 880_000],
+                incoming_alkanes: vec![
+                    AlkaneTransfer {
+                        id: asset_a,
+                        value: 2_000_000,
+                    },
+                    AlkaneTransfer {
+                        id: asset_b,
+                        value: 5_000_000,
+                    },
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(add.ok, "add_liquidity failed: {:?}", add.error_message);
+        assert_eq!(
+            add.outgoing_alkanes,
+            vec![
+                AlkaneTransfer {
+                    id: me,
+                    value: 3_000_000,
+                },
+                AlkaneTransfer {
+                    id: asset_b,
+                    value: 500_000,
+                },
+            ]
+        );
+
+        // Quote A -> B for 1,000,000 A (reserves are now 22M A / 49.5M B, S = 33M).
         let q = vm
             .execute(CallRequest {
                 inputs: vec![3, 0, 1_000_000],
@@ -670,13 +766,27 @@ mod tests {
             .unwrap();
         assert!(q.ok);
         let expected_out =
-            (997u128 * 1_000_000 * 40_000_000) / (1000 * 20_000_000 + 997 * 1_000_000);
+            (997u128 * 1_000_000 * 49_500_000) / (1000 * 22_000_000 + 997 * 1_000_000);
         assert_eq!(decode_u128_le(&q.return_data), Some(expected_out));
+
+        // Expired swap reverts.
+        let swap_exp = vm
+            .execute(CallRequest {
+                inputs: vec![1, expected_out, 879_999],
+                incoming_alkanes: vec![AlkaneTransfer {
+                    id: asset_a,
+                    value: 1_000_000,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(swap_exp.aborted);
+        assert_eq!(swap_exp.error_message.as_deref(), Some("expired"));
 
         // Slippage check: min_out = expected_out + 1 MUST revert.
         let slip = vm
             .execute(CallRequest {
-                inputs: vec![1, expected_out + 1],
+                inputs: vec![1, expected_out + 1, 880_000],
                 incoming_alkanes: vec![AlkaneTransfer {
                     id: asset_a,
                     value: 1_000_000,
@@ -688,10 +798,10 @@ mod tests {
         assert_eq!(slip.error_message.as_deref(), Some("slippage"));
 
         // Swap A -> B succeeds and preserves k monotonicity.
-        let old_k = 20_000_000u128 * 40_000_000u128;
+        let old_k = 22_000_000u128 * 49_500_000u128;
         let swap = vm
             .execute(CallRequest {
-                inputs: vec![1, expected_out],
+                inputs: vec![1, expected_out, 880_000],
                 incoming_alkanes: vec![AlkaneTransfer {
                     id: asset_a,
                     value: 1_000_000,
@@ -704,7 +814,7 @@ mod tests {
         assert_eq!(swap.outgoing_alkanes[0].id, asset_b);
         assert_eq!(swap.outgoing_alkanes[0].value, expected_out);
 
-        // Read state and check reserves + k monotonicity.
+        // Read 112-byte state and check reserves, LP supply, and k monotonicity.
         let st = vm
             .execute(CallRequest {
                 inputs: vec![2],
@@ -712,17 +822,47 @@ mod tests {
             })
             .unwrap();
         assert!(st.ok);
-        assert_eq!(st.return_data.len(), 96);
+        assert_eq!(st.return_data.len(), 112);
         let new_a = decode_u128_le(&st.return_data[32..48]).unwrap();
         let new_b = decode_u128_le(&st.return_data[80..96]).unwrap();
-        assert_eq!(new_a, 21_000_000);
-        assert_eq!(new_b, 40_000_000 - expected_out);
+        let supply = decode_u128_le(&st.return_data[96..112]).unwrap();
+        assert_eq!(new_a, 23_000_000);
+        assert_eq!(new_b, 49_500_000 - expected_out);
+        assert_eq!(supply, 33_000_000);
         assert!(new_a * new_b >= old_k);
+
+        // Remove liquidity returns proportional A and B.
+        let exp_a = 3_000_000 * new_a / supply;
+        let exp_b = 3_000_000 * new_b / supply;
+        let rem = vm
+            .execute(CallRequest {
+                inputs: vec![5, exp_a, exp_b, 0],
+                incoming_alkanes: vec![AlkaneTransfer {
+                    id: me,
+                    value: 3_000_000,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(rem.ok, "remove_liquidity failed: {:?}", rem.error_message);
+        assert_eq!(
+            rem.outgoing_alkanes,
+            vec![
+                AlkaneTransfer {
+                    id: asset_a,
+                    value: exp_a,
+                },
+                AlkaneTransfer {
+                    id: asset_b,
+                    value: exp_b,
+                },
+            ]
+        );
 
         // Swap B -> A back.
         let swap_back = vm
             .execute(CallRequest {
-                inputs: vec![1, 1],
+                inputs: vec![1, 1, 0],
                 incoming_alkanes: vec![AlkaneTransfer {
                     id: asset_b,
                     value: 500_000,

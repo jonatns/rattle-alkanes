@@ -19,7 +19,7 @@ rattle-alkanes-compiler = { path = "crates/rattle-alkanes-compiler" }
 rattle-alkanes-vm = { path = "crates/rattle-alkanes-vm" }
 wasm-encoder = "0.228"
 wasmparser = "0.228"
-wasmi = "0.44"
+wasmi = { version = "0.44", default-features = false, features = ["std"] }
 wasm-bindgen = "=0.2.127"
 clap = { version = "4.5", features = ["derive"] }
 flate2 = "1.1"

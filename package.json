@@ -2,14 +2,15 @@
   "name": "rattle-alkanes",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "engines": { "node": ">=22" },
   "scripts": {
     "test": "npm run token:test && npm run amm:test && npm run site:test",
     "site:test": "node mcp/test.mjs && node web/test.mjs",
-    "token:build": "bash contracts/token/tools/build.sh",
+    "token:build": "bash tools/build-contract.sh token",
     "token:test": "cd contracts/token && node tests/token.cjs && node tests/plans.cjs",
     "token:regtest": "cd contracts/token && node tests/regtest.cjs",
-    "amm:build": "sh contracts/amm/tools/build.sh",
+    "amm:build": "bash tools/build-contract.sh amm",
     "amm:math": "sh contracts/amm/math/check.sh",
     "amm:test": "cd contracts/amm && node tests/host.cjs && node tests/boundary.cjs --indexer-memory && node tests/replay.cjs",
     "amm:regtest": "cd contracts/amm && node tests/regtest.cjs"
@@ -18,9 +19,5 @@
     "bitcoinjs-lib": "7.0.5",
     "tiny-secp256k1": "2.2.5",
     "protobufjs": "7.6.6"
-  },
-  "devDependencies": {
-    "wabt": "1.0.39",
-    "binaryen": "125.0"
   }
 }

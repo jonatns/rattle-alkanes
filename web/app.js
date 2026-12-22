@@ -1,11 +1,11 @@
 import { createHost, hex, u128, unhex, word } from './host.mjs';
-import { auditStatus, breakInvariant, decodePool, deployEstimate, models, proofSummary, starters } from './guides.mjs';
+import { auditStatus, breakInvariant, decodePool, deployEstimate, models, proofDescriptions, proofSummary, starters } from './guides.mjs';
 
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString('en-US');
 const pretty = data => JSON.stringify(data, null, 2);
 const escape = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const token = 'aspane-token', amm = 'amm';
+const token = 'token', amm = 'amm';
 let contracts;
 
 function status(id, message, bad = false) {
@@ -105,19 +105,39 @@ function claimRow(text, verdict, passed, label) {
     (verdict ? passed ? 'good' : 'bad' : '') + '">' + escape(word) + '</code></div>';
 }
 
-let vm, storage, active, quote, previousK;
+let vm, storage, active, quote, previousK, proofKind = 'math';
 function highlight(source) {
   // Escape the full source before inserting any of our own markup.
-  return escape(source).replace(/(\/\/[^\n]*)|(&quot;[^\n]*?&quot;)|\b(\d+|[A-Z][A-Z_]+)\b|\b(alkane|storage|fn|pub|const|let|if|else|return|u64|bytes|pool_pair|requires|ensures|require|prove|opcode|incoming|total|old|transferred_self)\b/g,
+  return escape(source).replace(/(\/\/[^\n]*)|(&quot;[^\n]*?&quot;)|\b(\d+|[A-Z][A-Z_]+)\b|\b(alkane|storage|fn|pub|const|let|if|else|return|u64|u128|bool|true|false|bytes|pool_pair|liquidity_pool|requires|ensures|require|prove|opcode|incoming|total|old|transferred_self)\b/g,
     (text, comment, string, value) => {
       const kind = comment ? 'comment' : string ? 'string' : value ? 'value' : 'keyword';
       return '<span class="' + kind + '">' + text + '</span>';
     });
 }
+function renderProofMode() {
+  const c = active;
+  if (!c) return;
+  for (const b of $('proofTabs').children) {
+    const kind = b.dataset.proof;
+    b.disabled = kind === 'compiler' ? !c.proof_smt2 : !c.smt2;
+    b.setAttribute('aria-pressed', String(kind === proofKind));
+  }
+  status('proofGuide', proofKind === 'compiler'
+    ? 'Run the checks the compiler generated from this example’s source.'
+    : models[c.id].scope);
+  status('proofSummary', '');
+  $('claims').replaceChildren();
+  $('prove').disabled = proofKind === 'compiler' ? !c.proof_smt2 : !c.smt2;
+}
+for (const b of $('proofTabs').children) {
+  b.onclick = () => { proofKind = b.dataset.proof; renderProofMode(); };
+}
 function editor(c) {
-  const files = [[c.source_path.split('/').at(-1), c.source], [c.smt2_path.split('/').at(-1), c.smt2], ['abi.json', pretty(c.abi)]];
-  if (c.limbs_smt2) files.push(['limbs.smt2', c.limbs_smt2]);
-  if (c.lib_antt) files.push(['Lib.antt', c.lib_antt]);
+  const files = [[c.source_path.split('/').at(-1), c.source]];
+  if (c.proof_smt2) files.push(['dist/proof.smt2', c.proof_smt2]);
+  if (c.smt2) files.push(['math/' + c.smt2_path.split('/').at(-1), c.smt2]);
+  if (c.limbs_smt2) files.push(['math/limbs.smt2', c.limbs_smt2]);
+  files.push(['abi.json', pretty(c.abi)]);
   $('tabs').replaceChildren();
   for (const [name, content] of files) {
     if (!content) continue;
@@ -134,31 +154,33 @@ function editor(c) {
   }
   $('tabs').firstElementChild.click();
   status('logs', Object.entries(c.logs).map(([file, contents]) => file + '\n' + contents).join('\n\n') || 'No recorded logs.');
-  status('proofGuide', models[c.id].scope);
-  status('proofSummary', '');
-  $('claims').replaceChildren();
-  $('prove').disabled = !c.smt2;
+  proofKind = c.smt2 ? 'math' : 'compiler';
+  renderProofMode();
 }
 $('prove').onclick = async () => {
-  const c = active;
+  const c = active, kind = proofKind;
   $('prove').disabled = true;
   status('proofSummary', 'Running Z3…');
   $('claims').replaceChildren();
   try {
-    const { claims, passed } = await api('/api/prove', { contract: c.id });
-    if (active !== c) return;
+    const { claims, passed } = await api('/api/prove', { contract: c.id, kind });
+    if (active !== c || proofKind !== kind) return;
     const rules = claims.filter(x => x.expected !== 'sat'), mistakes = claims.length - rules.length;
     status('proofSummary', !passed ? 'Some checks returned unexpected results.' :
-      'All ' + rules.length + ' rules hold.' +
+      'All ' + rules.length + ' ' + (kind === 'compiler' ? 'compiler checks' : 'rules') + ' hold.' +
       (mistakes ? ' Z3 also caught all ' + mistakes + ' deliberate mistakes.' : ''), !passed);
-    const rows = claims.map((x, i) =>
-      claimRow(models[c.id].claims[i] || x.claim, x.verdict, x.passed, x.expected === 'sat' && 'Deliberate mistake')).join('');
+    const descriptions = kind === 'compiler' ? proofDescriptions(c.proof_smt2) : null;
+    const rows = claims.map((x, i) => {
+      const key = x.claim.replace(/^CLAIM:\s*/, '');
+      const text = kind === 'compiler' ? (Object.hasOwn(descriptions, key) ? descriptions[key] : key) : (models[c.id].claims[i] || x.claim);
+      return claimRow(text, x.verdict, x.passed, x.expected === 'sat' && 'Deliberate mistake');
+    }).join('');
     // Fold a long list away unless something needs attention.
     $('claims').innerHTML = passed && claims.length > 5 ?
       '<details><summary>See all ' + claims.length + ' checks</summary>' + rows + '</details>' : rows;
   } catch (e) {
-    if (active === c) status('proofSummary', e.message, true);
-  } finally { if (active === c) $('prove').disabled = false; }
+    if (active === c && proofKind === kind) status('proofSummary', e.message, true);
+  } finally { if (active === c && proofKind === kind) $('prove').disabled = false; }
 };
 
 const asset = (tx, value) => ({ block: '2', tx, value });
@@ -187,7 +209,7 @@ function renderState() {
   if (isToken) {
     const supply = current ? u128(unhex(current)) : 0n;
     const mints = Number(supply / 100000000000n);
-    status('supply', fmt(supply / 100000000n) + ' RT21');
+    status('supply', fmt(supply / 100000000n) + ' tokens');
     status('counter', fmt(mints) + ' / 21,000');
     $('progress').value = mints;
     $('init').disabled = !!current;
@@ -195,14 +217,17 @@ function renderState() {
     return;
   }
   $('seed').disabled = $('seedA').disabled = $('seedB').disabled = !!current;
-  const pool = current && unhex(current);
-  const a = current ? u128(pool, 32) : 0n, b = current ? u128(pool, 80) : 0n;
+  const pool = current && decodePool(unhex(current), u128);
+  const a = pool ? pool.reserveA : 0n, b = pool ? pool.reserveB : 0n, lp = pool ? pool.lpSupply : 0n;
   status('reserveA', fmt(a));
   status('reserveB', fmt(b));
+  status('lpSupply', fmt(lp));
   status('product', fmt(a * b));
   const delta = previousK === null ? 0n : a * b - previousK;
   status('delta', (delta > 0n ? '+' : '') + fmt(delta), delta < 0n);
-  previousK = current ? a * b : null;
+  previousK = pool ? a * b : null;
+  $('addLiquidity').disabled = $('addA').disabled = $('addB').disabled = !pool;
+  $('removeLiquidity').disabled = $('removeShares').disabled = !pool || lp <= 1000n;
   refreshQuote();
 }
 function transact(inputs, incoming, message) {
@@ -215,15 +240,22 @@ function transact(inputs, incoming, message) {
     renderState();
   } catch (e) { status('receipt', e.message, true); }
 }
-$('seed').onclick = () => transact(['0'], [asset('1', number('seedA')), asset('2', number('seedB'))], 'Pool funded');
+$('seed').onclick = () => transact(['0', '0'], [asset('1', number('seedA')), asset('2', number('seedB'))], 'Pool initialized');
 $('direction').onchange = () => { $('minimum').value = '1'; refreshQuote(); };
 $('amount').oninput = refreshQuote;
 $('tight').onclick = () => { $('minimum').value = String(quote + 1n); };
 $('swap').onclick = () => {
   transact(['1', number('minimum'), '0'], [asset($('direction').value === '0' ? '1' : '2', number('amount'))], 'Swap accepted');
 };
+$('addLiquidity').onclick = () => {
+  transact(['4', '1', '0'], [asset('1', number('addA')), asset('2', number('addB'))], 'Liquidity added');
+};
+$('removeLiquidity').onclick = () => {
+  const [block, tx] = active.regtest_id.split(':');
+  transact(['5', '1', '1', '0'], [{ block, tx, value: number('removeShares') }], 'Liquidity removed');
+};
 $('init').onclick = () => transact(['0'], [], 'Started with zero supply');
-$('mint').onclick = () => transact(['77'], [], 'Minted 1,000 RT21');
+$('mint').onclick = () => transact(['77'], [], 'Minted 1,000 tokens');
 $('cap').onclick = () => {
   storage = { '/supply': hex(word('2100000000000000')) };
   transact(['77'], [], 'Mint accepted');
@@ -231,7 +263,10 @@ $('cap').onclick = () => {
 function reset() {
   storage = {};
   previousK = null;
-  for (const [field, value] of Object.entries({ seedA: '20000000', seedB: '40000000', amount: '1000000', minimum: '1', direction: '0' }))
+  for (const [field, value] of Object.entries({
+    seedA: '20000000', seedB: '40000000', amount: '1000000', minimum: '1', direction: '0',
+    addA: '10000000', addB: '20000000', removeShares: '1000000',
+  }))
     $(field).value = value;
   status('receipt', '');
   renderState();
@@ -255,7 +290,7 @@ async function playground(c) {
     $('pool').hidden = c.id === token;
     $('reset').disabled = false;
     reset();
-    status('vmStatus', c.id === token ? 'Each mint adds 1,000 RT21 until 21 million exist.' :
+    status('vmStatus', c.id === token ? 'Each mint adds 1,000 tokens until 21 million exist.' :
       'Swaps pay a 0.30% fee. Amounts are in the smallest unit.');
   } catch (e) { if (active === c) status('vmStatus', e.message, true); }
 }
@@ -275,8 +310,11 @@ function verifier(c) {
   const tests = c.logs['tests.log'] || '';
   const blocks = /Three mined regtest blocks replayed/.test(tests) ? 3 : tests.match(/PASS (\d+) blocks\. Final pool custody/)?.[1];
   const evidence = [
-    ['Source', v.rattle], ['Math', v.z3 + '. ' + models[c.id].scope], ['Compiled code', v.wasm], ['Tests', v.execution],
-    ['Block replay', blocks ? blocks + ' Bitcoin regtest blocks, through a local indexer' : 'None recorded'],
+    ['Compiler proof', v.compiler_proof],
+    ['Independent math', v.independent_math + '. ' + models[c.id].scope],
+    ['Compiled code', v.wasm],
+    ['Tests', v.execution],
+    ...(blocks ? [['Block replay', blocks + ' Bitcoin regtest blocks, through a local indexer']] : []),
     ['Not covered', v.host],
   ];
   $('evidence').innerHTML = evidence.map(([title, detail]) =>
@@ -343,9 +381,9 @@ const examples = {
   verify_bytecode: { reference: amm, target_path: 'contracts/amm/dist/amm.wasm' },
 };
 const toolText = {
-  list_contracts: 'List the contracts with their sizes, hashes and test records.',
-  read_contract: 'Read a contract’s source, methods, proofs and logs.',
-  prove_math: 'Run Z3 on a contract’s rules, or on your own formulas.',
+  list_contracts: 'List the contracts with their sizes, hashes and verification metadata.',
+  read_contract: 'Read a contract’s .rt source, methods, compiler proof, math models and logs.',
+  prove_math: 'Run Z3 on a contract’s math model, compiler proof, or your own formulas.',
   simulate_alkane: 'Call a contract in a local simulator. No network.',
   verify_bytecode: 'Compare a .wasm file with one of the builds.',
 };
@@ -499,18 +537,26 @@ function renderCompiledMethodForm() {
   if (!method) return;
   const box = $('compileParams');
   box.replaceChildren();
+  const defaults = {
+    deadline: '0', dir: '0', dx: '1000000', amount_in: '1000000',
+    min_out: '1', min_shares: '1', min_a: '1', min_b: '1',
+  };
   for (const p of method.params) {
     const lbl = document.createElement('label');
     lbl.textContent = `${p.name} (${p.type})`;
     const inp = document.createElement('input');
     inp.dataset.param = p.name;
     inp.inputMode = 'numeric';
-    inp.value = p.name === 'dir' ? '0' : p.name === 'amount_in' ? '1000000' : p.name === 'min_out' ? '1' : '10';
+    inp.maxLength = 39;
+    inp.value = defaults[p.name] ?? '10';
     lbl.append(inp);
     box.append(lbl);
   }
-  if (method.name === 'seed') $('compileIncoming').value = '2:1:20000000\n2:2:40000000';
+  const isAmmInit = method.name === 'initialize' && compiled.abi.methods.some(m => m.name === 'swap');
+  if (isAmmInit || method.name === 'seed') $('compileIncoming').value = '2:1:20000000\n2:2:40000000';
   else if (method.name === 'swap') $('compileIncoming').value = '2:1:1000000';
+  else if (method.name === 'add_liquidity') $('compileIncoming').value = '2:1:10000000\n2:2:20000000';
+  else if (method.name === 'remove_liquidity') $('compileIncoming').value = '2:3:1000000';
   else $('compileIncoming').value = '';
 }
 
@@ -569,8 +615,11 @@ function runBrowserCompile() {
     $('compileCallBox').hidden = !res.abi.methods.length;
     renderCompiledMethodForm();
     const first = res.abi.methods[0]?.name;
-    status('compileVmStatus', first === 'seed' ? 'Run seed first. It has sample tokens filled in.' :
-      first === 'initialize' ? 'Run initialize first, then try another method.' : 'Editing the code clears storage.');
+    const isAmm = res.abi.methods.some(m => m.name === 'swap');
+    status('compileVmStatus', (first === 'initialize' && isAmm) || first === 'seed'
+      ? `Run ${first} first. It has sample tokens filled in.`
+      : first === 'initialize' ? 'Run initialize first, then try another method.'
+      : 'Editing the code clears storage.');
     return res;
   } catch (e) {
     clearCompiled();
@@ -625,14 +674,14 @@ $('compileDownload').onclick = () => {
 // Plain-English rules fit only the untouched starter or its demo mistake.
 function starterRules() {
   return sourceInput.value === starter.source || sourceInput.value === breakInvariant(starter.source, starter.id)?.source
-    ? starters[starter.id].rules : null;
+    ? starters[starter.id].rules || null : null;
 }
 // Show the rules a person wrote. Fold away the checks the compiler adds, unless one fails.
 function renderClaims(build, results) {
   const rules = starterRules(), main = [], rest = [];
   build.obligations.forEach((claim, i) => {
     const verdict = results?.[i].verdict, passed = verdict === 'unsat';
-    const written = rules ? rules[claim.name] : !/\.(no_overflow|no_div_zero|call_requires|compiled)\./.test(claim.name);
+    const written = Boolean(rules?.[claim.name]) || !/\.(no_overflow|no_div_zero|call_requires|compiled)\./.test(claim.name);
     const row = claimRow(rules?.[claim.name] || claim.description, verdict, passed);
     (written || verdict && !passed ? main : rest).push(row);
   });
@@ -689,12 +738,13 @@ $('compileExec').onclick = () => {
         $('returnData').hidden = false;
         status('returnHex', res.return_data_hex);
         if (raw.length === 16) parts.push('returned ' + fmt(u128(raw)));
-        else if (raw.length === 96) {
+        else if (raw.length === 112) {
           const pool = decodePool(raw, u128);
           status('assetA', pool.assetA);
           status('compiledReserveA', fmt(pool.reserveA));
           status('assetB', pool.assetB);
           status('compiledReserveB', fmt(pool.reserveB));
+          status('compiledLpSupply', fmt(pool.lpSupply));
           status('compiledProduct', fmt(pool.product));
           $('compiledPool').hidden = false;
           parts.push('pool state below');

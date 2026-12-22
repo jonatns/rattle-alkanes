@@ -32,7 +32,7 @@ export async function rpc(request, tools, callTool) {
       }
     }
     case 'resources/list': return success({ resources: available().map(d => ({
-      name: d.name, uri: uri(d), mimeType: 'application/json', description: 'Source, ABI, proof models and logs',
+      name: d.name, uri: uri(d), mimeType: 'application/json', description: 'Source, ABI, compiler proof, independent math models and logs',
     })) });
     case 'resources/read': {
       const d = available().find(d => uri(d) === params.uri);

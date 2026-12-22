@@ -13,6 +13,7 @@ pub mod codegen;
 mod compiled;
 pub mod fmt;
 pub mod lexer;
+mod liquidity;
 pub mod parser;
 pub mod smt;
 pub mod templates;
@@ -101,7 +102,7 @@ mod tests {
                 tmpl.id
             );
             assert!(
-                out1.wasm.len() < 4096,
+                out1.wasm.len() < if tmpl.id == "amm" { 12288 } else { 4096 },
                 "template `{}` WASM unexpectedly large: {} bytes",
                 tmpl.id,
                 out1.wasm.len()

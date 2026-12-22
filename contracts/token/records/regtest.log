@@ -1,9 +1,8 @@
-deploy total fees 1074 sat
-commit e067be92b94333e467d49f408390a66ec1d5fb49fe3477437b5e43062cc97eda 58 writes, sequence 01000000000000000000000000000000
-reveal 4c33b5f55fbe0a7cc3d65bb0922cae07f1b3c00bea9d6f38aac469a31a72d9a7 33 writes, sequence 02000000000000000000000000000000
-deployment 2:1 stored bytes 952
+deploy total fees 1332 sat
+commit 30b3ce53ffa461a23d5c919927ffb09577206a0b9e5deea0209b767b52aaefb1 58 writes, sequence 01000000000000000000000000000000
+reveal 1ccc13142a440d1d5e3127e7f6734baaf2b81e02688c34a70bfa0e6b93553569 33 writes, sequence 02000000000000000000000000000000
+deployment 2:1 stored bytes 1465
 mint total fees 338 sat
-mint 99580d032e9e018e9b9a1a566db096628c5a80df04804e5b7c40afd64fae32e3 44 writes, sequence 02000000000000000000000000000000
-Mint output RT21 raw units 100000000000
+mint eef988ff8433c31bcd2890a099a9a2447f6f40d710ba26a0688289f8b1859ada 44 writes, sequence 02000000000000000000000000000000
+Mint output 2:1 raw units 100000000000
 PASS: Bitcoin Core accepted commit, reveal and mint. Indexed mint was credited to output 0.
-Node stopping.

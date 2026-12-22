@@ -22,12 +22,12 @@ const networks = {
 
 function artifact() {
   const dir = path.join(__dirname, '../dist');
-  const raw = fs.readFileSync(path.join(dir, 'rt21.wasm'));
-  const packed = fs.readFileSync(path.join(dir, 'rt21.wasm.gz'));
+  const raw = fs.readFileSync(path.join(dir, 'token.wasm'));
+  const packed = fs.readFileSync(path.join(dir, 'token.wasm.gz'));
   const sums = fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8').split('\n');
   for (const [name, buf] of [
-    ['rt21.wasm', raw],
-    ['rt21.wasm.gz', packed],
+    ['token.wasm', raw],
+    ['token.wasm.gz', packed],
   ])
     assert(sums.includes(sha256(buf) + '  ' + name), 'wrong artifact checksum');
   assert.deepEqual(gunzipSync(packed), raw);

@@ -34,16 +34,28 @@ async function verify(info, view) {
     assert(!response.error && response.execution, response.error || 'no response');
     return Buffer.from(response.execution.data);
   }
-  const supply = await read(101);
-  assert.equal(supply.length, 16);
-  const units = (supply.readBigUInt64LE(8) << 64n) + supply.readBigUInt64LE();
-  assert(units <= 2100000000000000n && units % 100000000000n === 0n);
+  const u128le = (buf) => {
+    assert.equal(buf.length, 16);
+    return (buf.readBigUInt64LE(8) << 64n) + buf.readBigUInt64LE();
+  };
+  const units = u128le(await read(101));
+  const cap = u128le(await read(102));
+  const minted = u128le(await read(103));
+  const mintAmount = u128le(await read(104));
+  const maxSupply = u128le(await read(105));
+  assert.equal(cap, 21000n);
+  assert.equal(mintAmount, 100000000000n);
+  assert.equal(maxSupply, 2100000000000000n);
+  assert(units <= maxSupply && units % mintAmount === 0n);
+  assert.equal(minted, units / mintAmount);
   return {
     network: info.network,
     id: block + ':' + tx,
-    name: (await read(99)).toString(),
-    symbol: (await read(100)).toString(),
-    supplyTokens: Number(units / 100000000n),
+    supplyUnits: units.toString(),
+    minted: Number(minted),
+    cap: Number(cap),
+    mintAmount: mintAmount.toString(),
+    maxSupply: maxSupply.toString(),
     wasmSha256: sha256(code),
   };
 }

@@ -1,16 +1,17 @@
-// The reference models are independent of the .rt starters. Each entry follows
-// its model's check-sat order, including the deliberate negative controls.
+// The independent math models are separate from the compiler-generated
+// dist/proof.smt2 files. Each entry follows its model's check-sat order,
+// including the deliberate negative controls.
 export const models = {
-  'aspane-token': {
-    scope: 'These rules cover how each 1,000 RT21 mint changes supply. They do not cover transfers or the compiled contract.',
+  token: {
+    scope: 'An independent model checks the supply cap and the size of each mint.',
     claims: [
-      'A mint cannot push supply above 21 million RT21.',
-      'When there is room, one mint adds exactly 1,000 RT21.',
+      'A mint cannot push supply above 21 million tokens.',
+      'When there is room, one mint adds exactly 1,000 tokens.',
       'With less than one mint left, supply stays unchanged.',
     ],
   },
   amm: {
-    scope: 'These rules cover the math behind swaps, liquidity shares and accounting. The compiled contract is outside this proof.',
+    scope: 'An independent model checks swap prices, rounding and the shares each provider earns.',
     claims: [
       'The initial reserve product fits in the available bits and its square root is in the search range.',
       'Each step in the square-root search keeps the correct answer in range.',
@@ -54,7 +55,7 @@ export const starters = {
     },
   },
   token: {
-    description: 'Each mint must add 1,000 RT21 or stop at the 21 million cap.',
+    description: 'Each mint must add 1,000 tokens or stop at the 21 million cap.',
     pattern: /if\s+s\s*\+\s*MINT_AMOUNT\s*<=\s*MAX_SUPPLY/,
     replacement: 'if s <= MAX_SUPPLY',
     change: 'Removed the mint amount from the cap check. A mint can now succeed at MAX_SUPPLY.',
@@ -70,27 +71,30 @@ export const starters = {
     },
   },
   amm: {
-    description: 'The quote must pay as much as the 0.30% fee allows without draining the pool.',
-    // Keep FEE_FACTOR unchanged in the specification. Changing the constant
-    // everywhere would silently change the rule as well as the implementation.
-    pattern: /let\s+num\s*=\s*FEE_FACTOR\s*\*\s*dx\s*\*\s*y/,
-    replacement: 'let num = 998 * dx * y',
-    change: 'Changed only the numerator from 997 to 998. The quote can now pay more than the fee rule allows.',
-    rules: {
-      'quote_math.ensures.1': 'The quote must leave some of the output asset in the pool.',
-      'quote_math.ensures.2': 'The payout must preserve the minimum reserve product after fees.',
-      'quote_math.ensures.3': 'Paying one more unit would violate the fee rule.',
-      'swap.pool_product.3': 'A swap must never shrink the product of the two reserves.',
-    },
+    description: 'Swap two assets with a 0.3% fee, add liquidity or redeem shares.',
+    // Keep const FEE_FACTOR unchanged; alter only the swap call's fee argument.
+    pattern: /(?<pre>pool::swap\s*\([^)]*?)\bFEE_FACTOR\b/,
+    replacement: '$<pre>998',
+    change: 'The swap charges 0.2% while the quote still uses 0.3%. The two payouts can differ.',
   },
 };
 
 export function breakInvariant(source, id) {
   const { pattern, replacement } = starters[id];
+  const match = pattern.exec(source);
+  if (!match) return null;
   const changed = source.replace(pattern, replacement);
   if (changed === source) return null;
-  const index = source.search(pattern);
-  return { source: changed, line: source.slice(0, index).split('\n').length };
+  const offset = match.index + (match.groups?.pre?.length ?? 0);
+  return { source: changed, line: source.slice(0, offset).split('\n').length };
+}
+
+export function proofDescriptions(smt2) {
+  const map = {};
+  for (const [, name, desc] of (smt2 || '').matchAll(/^; --- ([^:\n]+): ([^\n]+?) ---$/gm)) {
+    map[name.trim()] = desc.trim();
+  }
+  return map;
 }
 
 // An inconclusive search is different from a counterexample.
@@ -111,13 +115,15 @@ export function auditStatus(audit) {
   return { label: 'See report', tone: '' };
 }
 
-// A state() result contains two triples of little-endian 128-bit words.
+// A state() result contains asset A (32 B), reserve A (16 B), asset B (32 B),
+// reserve B (16 B), and LP total supply (16 B) — 112 bytes of LE u128 words.
 export function decodePool(raw, u128) {
-  if (raw.length !== 96) return null;
-  const reserveA = u128(raw, 32), reserveB = u128(raw, 80);
+  if (raw.length !== 112) return null;
+  const reserveA = u128(raw, 32), reserveB = u128(raw, 80), lpSupply = u128(raw, 96);
   return {
     assetA: u128(raw) + ':' + u128(raw, 16), reserveA,
     assetB: u128(raw, 48) + ':' + u128(raw, 64), reserveB,
+    lpSupply,
     product: reserveA * reserveB,
   };
 }

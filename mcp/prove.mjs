@@ -56,18 +56,18 @@ export function prepareSmt(source, builtin) {
   return { script: commands.join('\n'), labels };
 }
 
-export function readClaims(output, labels, builtin) {
+export function readClaims(output, labels, builtin, allowControls = true) {
   const verdicts = output.match(/^(?:unsat|sat|unknown)$/gm) ?? [];
   if (verdicts.length !== labels.length || /^\(error/m.test(output)) throw Error('Incomplete Z3 response');
   return labels.map((claim, i) => {
     const verdict = verdicts[i];
     if (!builtin) return { claim, verdict };
-    const expected = /expect sat|^control:/i.test(claim) ? 'sat' : 'unsat';
+    const expected = allowControls && /expect sat|^control:/i.test(claim) ? 'sat' : 'unsat';
     return { claim, verdict, expected, passed: verdict === expected };
   });
 }
 
-export function runZ3(source, builtin) {
+export function runZ3(source, builtin, allowControls = true) {
   const { script, labels } = prepareSmt(source, builtin);
   const z3 = process.env.Z3 || (existsSync('/opt/homebrew/bin/z3') ? '/opt/homebrew/bin/z3' : 'z3');
   let output;
@@ -81,5 +81,5 @@ export function runZ3(source, builtin) {
     if (e.code === 'ETIMEDOUT') throw Error('Z3 exceeded the 5 second timeout');
     throw Error('Z3 failed: ' + String(e.stdout || e.stderr || e.message).slice(0, 500));
   }
-  return readClaims(output, labels, builtin);
+  return readClaims(output, labels, builtin, allowControls);
 }

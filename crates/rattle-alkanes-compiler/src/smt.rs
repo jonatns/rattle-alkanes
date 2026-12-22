@@ -6,6 +6,8 @@
 //! an `ensures` that mentions `transferred_self()`, and `pool::swap_with` must
 //! never shrink the product of its reserves.
 
+mod liquidity;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -131,7 +133,7 @@ impl<'a> SmtEnv<'a> {
             description: description.into(),
         });
         let script = &mut self.script;
-        let _ = writeln!(script, "; --- {name}: {description} ---\n(push)");
+        let _ = writeln!(script, "\n; --- {name}: {description} ---\n(push)");
         for decl in &self.decls {
             let _ = writeln!(script, "  {decl}");
         }
@@ -139,7 +141,7 @@ impl<'a> SmtEnv<'a> {
             let _ = writeln!(script, "  (assert {assumption})");
         }
         let _ = writeln!(script, "  (assert (not {claim}))");
-        let _ = writeln!(script, "  (echo \"CLAIM: {name}\")\n  (check-sat)\n(pop)\n");
+        let _ = writeln!(script, "  (echo \"CLAIM: {name}\")\n  (check-sat)\n(pop)");
     }
 
     // Later assertions, assumptions and writes apply only to paths that
@@ -525,6 +527,10 @@ impl<'a> SmtEnv<'a> {
 
     fn generate(&mut self) {
         let func = self.func;
+        if let Some(call) = self.checked.info.pools.calls.get(&func.name) {
+            self.liquidity(call.op);
+            return;
+        }
         let mode = if func.opcode.is_some() {
             for field in &self.checked.contract.storage {
                 let empty = format!("$empty_{}", field.name);
@@ -668,10 +674,10 @@ pub(crate) fn generate_smt(
     );
     let _ = writeln!(
         script,
-        "; Total mode: {} | Every CLAIM below expects `unsat` (no counterexample in [0, 2^64)).",
+        "; Total mode: {} | Every CLAIM below expects `unsat` (no counterexample within the stated bounds).",
         checked.contract.total
     );
-    let _ = writeln!(script, "(set-logic QF_NIA)\n");
+    let _ = writeln!(script, "(set-logic QF_NIA)");
 
     for func in &checked.contract.functions {
         SmtEnv::new(checked, &helpers, func, &mut script, &mut obligations).generate();

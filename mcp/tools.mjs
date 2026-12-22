@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { root, contract, catalog, definition, wasm, sha256, gzipBytes, spec } from './catalog.mjs';
+import { root, contract, catalog, compilerProof, definition, wasm, sha256, gzipBytes, spec } from './catalog.mjs';
 import { runZ3 } from './prove.mjs';
 
 const maxBytes = 256 * 1024;
 const text = description => ({ type: 'string', description });
-const name = text('Contract ID from list_contracts, aspane-token or amm');
+const name = text('Contract ID from list_contracts, token or amm');
 const base64 = text('Base64 encoded raw WASM, up to 256 KiB');
 const uint = { type: 'string', pattern: '^[0-9]{1,39}$', description: 'Unsigned decimal u128' };
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -19,13 +19,16 @@ export const tools = [
     inputSchema: object({}),
   },
   {
-    name: 'read_contract', description: 'Read source, Lib.antt, ABI, SMT2 and recorded logs for a build.',
+    name: 'read_contract', description: 'Read .rt source, ABI, compiler proof (dist/proof.smt2), independent math SMT2 models and recorded logs for a build.',
     inputSchema: object({ contract: name }, ['contract']),
   },
   {
-    name: 'prove_math', description: 'Run Z3 on a contract model or custom SMT2. Unsat rules out counterexamples. Sat may be an intentional control.',
-    inputSchema: { ...object({ contract: name, smt2: text('Up to 64 KiB of constraint commands, 5 second timeout') }),
-      ...exactlyOne('contract', 'smt2') },
+    name: 'prove_math', description: 'Run Z3 on a contract’s independent math model (kind="math", default), compiler-generated proof (kind="compiler"), or custom SMT2. Unsat rules out counterexamples. Sat may be an intentional control in a math model.',
+    inputSchema: { ...object({
+      contract: name,
+      kind: { type: 'string', enum: ['math', 'compiler'], description: 'Proof artifact to check for a contract: math (independent model, default) or compiler (dist/proof.smt2)' },
+      smt2: text('Up to 64 KiB of constraint commands, 5 second timeout'),
+    }), ...exactlyOne('contract', 'smt2') },
   },
   {
     name: 'simulate_alkane', description: 'Execute __execute in a local WASM host. Pass returned storage into the next call. No ledger or network effects.',
@@ -123,6 +126,10 @@ export function checkArguments(available, tool, args) {
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
       Object.keys(args).some(k => !Object.hasOwn(schema.properties, k))) throw Error('Invalid tool arguments');
   for (const key of schema.required) if (!Object.hasOwn(args, key)) throw Error('Missing ' + key);
+  for (const [key, prop] of Object.entries(schema.properties)) {
+    if (Object.hasOwn(args, key) && prop.enum && !prop.enum.includes(args[key]))
+      throw Error('Invalid ' + key + '; expected ' + prop.enum.join(' or '));
+  }
   for (const rule of schema.allOf || [schema]) {
     if (!rule.oneOf) continue;
     const keys = rule.oneOf.map(o => o.required[0]);
@@ -137,8 +144,14 @@ export function callTool(tool, args = {}, { http = false } = {}) {
     case 'read_contract': return contract(args.contract, true);
     case 'prove_math': {
       const builtin = args.contract !== undefined;
-      const claims = runZ3(builtin ? spec(args.contract) : args.smt2, builtin);
-      return { contract: args.contract ?? null, claims, passed: builtin ? claims.every(c => c.passed) : null };
+      if (!builtin && args.kind !== undefined) throw Error('Use kind only with contract');
+      const kind = builtin ? (args.kind ?? 'math') : null;
+      const source = builtin
+        ? (kind === 'compiler' ? compilerProof(args.contract) : spec(args.contract))
+        : args.smt2;
+      if (!source) throw Error(`No ${kind} proof found for ${args.contract}`);
+      const claims = runZ3(source, builtin, kind !== 'compiler');
+      return { contract: args.contract ?? null, kind, claims, passed: builtin ? claims.every(c => c.passed) : null };
     }
     case 'simulate_alkane': {
       const { contract: id, wasm_base64, self, ...call } = args;

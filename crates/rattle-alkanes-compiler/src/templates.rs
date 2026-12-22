@@ -76,127 +76,9 @@ alkane VerifiedCounter {
 }
 "#;
 
-pub const TOKEN_TEMPLATE: &str = r#"#![total]
-
-alkane AspaneToken {
-    storage {
-        supply: u64 = "/supply",
-    }
-
-    const MINT_AMOUNT: u64 = 100000000000;
-    const CAP_MINTS: u64 = 21000;
-    const MAX_SUPPLY: u64 = 2100000000000000;
-
-    ensures { transferred_self() == supply - old(supply) }
-
-    fn next_supply(s: u64) -> u64
-        requires { s <= MAX_SUPPLY }
-        requires { s % MINT_AMOUNT == 0 }
-        ensures { result <= MAX_SUPPLY }
-        ensures { result >= s }
-        ensures { s < MAX_SUPPLY => result == s + MINT_AMOUNT }
-        ensures { s == MAX_SUPPLY => result == s }
-    {
-        if s + MINT_AMOUNT <= MAX_SUPPLY { s + MINT_AMOUNT } else { s }
-    }
-
-    #[opcode(0)]
-    pub fn initialize()
-        ensures { supply == 0 }
-    {
-        require!(storage::is_empty(supply), "already initialized");
-        storage::set(supply, 0);
-    }
-
-    #[opcode(77)]
-    pub fn mint()
-        ensures { supply <= MAX_SUPPLY }
-    {
-        require!(!storage::is_empty(supply), "not initialized");
-        let s = storage::get(supply);
-        require!(s <= MAX_SUPPLY && s % MINT_AMOUNT == 0, "invalid supply");
-        let next = next_supply(s);
-        require!(next > s, "supply cap reached");
-        prove! { next <= MAX_SUPPLY };
-        storage::set(supply, next);
-        transfer_self(MINT_AMOUNT);
-    }
-
-    #[opcode(101)]
-    pub fn total_supply() -> u64 {
-        require!(!storage::is_empty(supply), "not initialized");
-        storage::get(supply)
-    }
-
-    #[opcode(102)]
-    pub fn cap() -> u64 {
-        CAP_MINTS
-    }
-
-    #[opcode(103)]
-    pub fn minted() -> u64 {
-        require!(!storage::is_empty(supply), "not initialized");
-        storage::get(supply) / MINT_AMOUNT
-    }
-
-    #[opcode(104)]
-    pub fn mint_amount() -> u64 {
-        MINT_AMOUNT
-    }
-
-    #[opcode(105)]
-    pub fn max_supply() -> u64 {
-        MAX_SUPPLY
-    }
-}
-"#;
-
-pub const AMM_TEMPLATE: &str = r#"#![total]
-
-alkane ConstantProductAmm {
-    storage {
-        pool: pool_pair = "/pool",
-    }
-
-    const MAX_RESERVE: u64 = 100000000;
-    const FEE_SCALE: u64 = 1000;
-    const FEE_FACTOR: u64 = 997;
-
-    fn quote_math(x: u64, y: u64, dx: u64) -> u64
-        requires { x > 0 && y > 0 && dx > 0 }
-        requires { x <= MAX_RESERVE && y <= MAX_RESERVE && x + dx <= MAX_RESERVE }
-        ensures { result < y }
-        ensures { (FEE_SCALE * x + FEE_FACTOR * dx) * (y - result) >= FEE_SCALE * x * y }
-        ensures { (FEE_SCALE * x + FEE_FACTOR * dx) * (y - result - 1) < FEE_SCALE * x * y }
-    {
-        let num = FEE_FACTOR * dx * y;
-        let den = FEE_SCALE * x + FEE_FACTOR * dx;
-        num / den
-    }
-
-    #[opcode(0)]
-    #[incoming(2)]
-    pub fn seed() {
-        pool::seed(pool, MAX_RESERVE);
-    }
-
-    #[opcode(1)]
-    #[incoming(1)]
-    pub fn swap(min_out: u64) {
-        pool::swap_with(pool, min_out, MAX_RESERVE, quote_math);
-    }
-
-    #[opcode(2)]
-    pub fn state() -> bytes {
-        pool::read_state(pool)
-    }
-
-    #[opcode(3)]
-    pub fn quote(dir: u64, amount_in: u64) -> u64 {
-        pool::quote_with(pool, dir, amount_in, MAX_RESERVE, quote_math)
-    }
-}
-"#;
+// The CLI, playground and contract builds all consume the same sources.
+pub const TOKEN_TEMPLATE: &str = include_str!("../../../contracts/token/src/main.rt");
+pub const AMM_TEMPLATE: &str = include_str!("../../../contracts/amm/src/main.rt");
 
 pub fn all_templates() -> Vec<Template> {
     vec![
@@ -208,14 +90,14 @@ pub fn all_templates() -> Vec<Template> {
         },
         Template {
             id: "token",
-            title: "Aspane 21M Token",
-            description: "Fixed 21,000,000-cap Alkanes token (21,000 mints of 1,000) with Z3 cap proofs.",
+            title: "Capped Token",
+            description: "Mint a fixed amount per call up to a supply cap.",
             source: TOKEN_TEMPLATE,
         },
         Template {
             id: "amm",
             title: "Constant-Product AMM",
-            description: "0.3% fee x*y=k AMM compiling directly to Alkanes WASM with Z3 invariant proofs.",
+            description: "Swap two assets with a 0.3% fee, add liquidity and redeem shares.",
             source: AMM_TEMPLATE,
         },
     ]

@@ -1,5 +1,5 @@
 {
-  "contract": "ConstantProduct",
+  "contract": "Amm",
   "methods": [
     {
       "name": "initialize",
