@@ -1,5 +1,5 @@
 import { createHost, hex, u128, unhex, word } from './host.mjs';
-import { auditStatus, breakInvariant, decodePool, deployEstimate, models, starters } from './guides.mjs';
+import { auditStatus, breakInvariant, decodePool, deployEstimate, models, proofSummary, starters } from './guides.mjs';
 
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString('en-US');
@@ -38,87 +38,72 @@ $('theme').onclick = () => {
   localStorage.setItem('rattle-theme', root.dataset.theme);
 };
 
-const icons = {
-  [token]: '<ellipse cx="10" cy="6" rx="7.5" ry="3"/><path d="M2.5 6v5c0 4 15 4 15 0V6M2.5 11v5c0 2 4 3 7 3"/><circle cx="17" cy="17" r="5"/>',
-  [amm]: '<path d="M3 8h17l-5-5m6 13H4l5 5"/>',
-};
-const descriptions = {
-  [token]: 'Mint 1,000 RT21 per call until the supply reaches 21 million tokens.',
-  [amm]: 'Swap either way with a 0.30% fee, add or remove liquidity, and set a minimum payout and deadline.',
-};
-const modelResults = new Map();
-function proofEvidence(c) {
-  const v = c.verification;
-  const recorded = v.execution.startsWith('Recorded');
-  const tests = c.logs['tests.log'] || '';
-  const blocks = /Three mined regtest blocks replayed/.test(tests) ? 3 : tests.match(/PASS (\d+) blocks\. Final pool custody/)?.[1];
-  const replayed = recorded && !!blocks;
-  const ran = modelResults.get(c.id);
-  const proved = ran ?? v.z3.startsWith('Recorded');
-  const scope = c.id === token ? 'Supply cap' : 'Swaps and liquidity';
-  return [
-    [proved ? 'Z3 Proved' : ran === false ? 'Z3 Incomplete' : 'Z3 Model', scope,
-      ran ? 'The model passed all expected checks in this session.' :
-        ran === false ? 'Some model checks failed. Run the model in Playground to see the results.' : v.z3, proved],
-    [recorded ? 'WASM Tested' : 'WASM Untested', recorded ? 'Host log' : 'No record', v.execution, recorded],
-    [replayed ? 'Regtest Replayed' : 'Regtest Pending', replayed ? blocks + ' blocks' : 'No replay',
-      replayed ? 'Recorded block replay through the pinned local indexer.' : 'No recorded Bitcoin block replay for this build.', replayed],
-    ['Outside Proof Scope', 'Host & ledger', v.host, false],
-  ];
+// The initial example is checked against the token starter in test.mjs.
+// On each edit, prove the full starter and try one mint with the compiled bytes.
+const demoSource = $('demoSource').textContent;
+const demoGuide = $('demoGuide').textContent;
+const demoAction = $('demoBreak').textContent;
+let demoBroken = false;
+function renderDemo() {
+  const text = demoBroken ? breakInvariant(demoSource, 'token').source : demoSource;
+  status('demoGuide', demoBroken ? 'Checking only the old supply lets this mint exceed the cap by 1,000 tokens.' : demoGuide);
+  $('demoSource').innerHTML = text.split('\n').map(line => '<span>' + highlight(line) + '</span>').join('');
 }
-function card(c) {
-  return `<article class="panel card">
-    <div class="spread"><span class="icon"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true">${icons[c.id]}</svg></span>
-      <span class="tag">Regtest ${escape(c.regtest_id)}</span></div>
-    <div class="description"><h3>${escape(c.name)}</h3><p>${descriptions[c.id]}</p></div>
-    <dl class="checks">${proofEvidence(c).map(([label, detail, explanation, verified]) =>
-      `<div title="${escape(explanation)}"><dt class="${verified ? 'good' : ''}"><span aria-hidden="true">${verified ? '✓' : '–'}</span> ${escape(label)}</dt><dd>${escape(detail)}</dd></div>`).join('')}</dl>
-    <dl class="metrics"><div><dt>Raw WASM</dt><dd>${fmt(c.raw_bytes)} B</dd></div><div><dt>Gzip</dt><dd>${fmt(c.gzip_bytes)} B</dd></div></dl>
-    <div class="row"><a class="button primary" href="#playground/${c.id}">Playground &nbsp; →</a>
-    <a class="button" href="#verify/${c.id}">Verify</a></div>
-  </article>`;
-}
-$('showGates').onclick = () => {
-  $('readiness').focus({ preventScroll: true });
-  $('readiness').scrollIntoView({ block: 'start' });
-};
-async function checkModel(c) {
-  const result = await api('/api/prove', { contract: c.id });
-  if (result.claims.length !== models[c.id].claims.length) throw Error('Unexpected number of model checks for ' + c.name);
-  modelResults.set(c.id, result.passed);
-  $('cards').innerHTML = [...contracts.values()].map(card).join('');
-  return result;
-}
-$('runModels').onclick = async () => {
-  $('runModels').disabled = true;
-  let proved = 0, controls = 0;
+$('demoBreak').onclick = async () => {
+  demoBroken = !demoBroken;
+  renderDemo();
+  $('demoBreak').disabled = true;
+  $('demo').dataset.state = 'pending';
+  status('demoTitle', 'Checking with Z3…');
+  status('demoText', 'Compiling token…');
+  $('demoSupply').hidden = true;
+  $('demo').scrollIntoView({ block: 'nearest' });
   try {
-    for (const c of contracts.values()) {
-      status('modelSummary', 'Checking ' + c.name + '…');
-      const result = await checkModel(c);
-      if (!result.passed) throw Error('Unexpected result for ' + c.name + '. Review the individual checks in Playground.');
-      proved += result.claims.filter(x => x.verdict === 'unsat').length;
-      controls += result.claims.filter(x => x.verdict === 'sat').length;
-    }
-    status('modelSummary', proved + ' model claims proved (unsat). All ' + controls +
-      ' negative controls exposed the intended bugs (sat). Mainnet gates remain open.');
-  } catch (e) { status('modelSummary', e.message, true); }
-  finally { $('runModels').disabled = false; }
+    const { mod, templates } = await getCompiler();
+    const source = templates.find(t => t.id === 'token').source;
+    const build = JSON.parse(mod.compile_rattle(demoBroken ? breakInvariant(source, 'token').source : source));
+    if (!build.ok) throw Error(build.error.message);
+    const cap = 21000000n * 100000000n;
+    const mint = createHost(fromBase64(build.wasm_base64), ['2', '3']).execute({
+      inputs: ['77'], storage: { '/supply': hex(word(String(cap))) },
+    });
+    if (!mint.ok && mint.error_message !== 'supply cap reached') throw Error(mint.error_message);
+    const supply = u128(unhex(mint.storage['/supply']));
+    status('demoText', mint.ok ? 'Mint accepted' : 'Mint rejected', supply > cap);
+    $('demoSupply').querySelector('strong').textContent = fmt(supply / 100000000n);
+    $('demoSupply').hidden = false;
+
+    const { claims } = await api('/api/prove', { smt2: build.smt2 });
+    const result = proofSummary(claims, build.obligations.length);
+    $('demo').dataset.state = result.state;
+    status('demoTitle', result.text);
+  } catch (e) {
+    $('demo').dataset.state = 'unavailable';
+    status('demoTitle', 'Check unavailable');
+    if ($('demoSupply').hidden) status('demoText', e.message, true);
+  } finally {
+    $('demoBreak').textContent = demoBroken ? 'Restore original' : demoAction;
+    $('demoBreak').disabled = false;
+  }
 };
-function estimate() {
-  const build = contracts.get($('estimateBuild').value);
-  const rate = Number($('rate').value);
-  const cost = size => rate * (build.overhead_vbytes + Math.ceil(size / 4));
-  const ours = cost(build.gzip_bytes), rust = cost(19200);
-  status('fee', rate + ' sat/vB');
-  status('rattleCost', fmt(ours) + ' sats');
-  status('rustCost', fmt(rust) + ' sats');
-  status('rattleSize', fmt(build.gzip_bytes) + ' B gzip');
-  $('rattleBar').value = 100 * ours / rust;
-  status('estimateNote', 'Estimated savings of ' + fmt(rust - ours) + ' sats against a 19.2 KB example. Both use ' + build.overhead_vbytes +
-    ' vB of transaction overhead' + ' from regtest plus one vB per four compressed bytes, rounded up. Excludes postage.');
+renderDemo();
+$('demoBreak').disabled = false;
+
+for (const button of document.querySelectorAll('[data-pane]')) {
+  button.onclick = () => showPane(button.dataset.pane);
 }
-$('rate').oninput = $('estimateBuild').onchange = estimate;
+function showPane(id) {
+  for (const b of document.querySelectorAll('[data-pane]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.pane === id));
+    $(b.dataset.pane).hidden = b.dataset.pane !== id;
+  }
+}
+// One proof result. A missing verdict means Z3 has not run yet.
+function claimRow(text, verdict, passed, label) {
+  const word = label && passed ? 'caught' : { unsat: 'holds', sat: 'broken' }[verdict] || verdict || 'not run';
+  return '<div class="claim"><span>' + (label ? '<small>' + escape(label) + '</small>' : '') + escape(text) + '</span><code class="' +
+    (verdict ? passed ? 'good' : 'bad' : '') + '">' + escape(word) + '</code></div>';
+}
 
 let vm, storage, active, quote, previousK;
 function highlight(source) {
@@ -150,23 +135,27 @@ function editor(c) {
   $('tabs').firstElementChild.click();
   status('logs', Object.entries(c.logs).map(([file, contents]) => file + '\n' + contents).join('\n\n') || 'No recorded logs.');
   status('proofGuide', models[c.id].scope);
-  status('proofSummary', c.id === token ? 'Independent supply model' : 'Integer model · ' + c.smt2_path.split('/').at(-1));
+  status('proofSummary', '');
   $('claims').replaceChildren();
   $('prove').disabled = !c.smt2;
 }
 $('prove').onclick = async () => {
   const c = active;
   $('prove').disabled = true;
-  status('proofSummary', 'Running Z3 · ' + c.smt2_path.split('/').at(-1));
+  status('proofSummary', 'Running Z3…');
   $('claims').replaceChildren();
   try {
-    const { claims, passed } = await checkModel(c);
+    const { claims, passed } = await api('/api/prove', { contract: c.id });
     if (active !== c) return;
-    status('proofSummary', claims.filter(x => x.passed).length + ' of ' + claims.length + ' checks returned the expected result.', !passed);
-    $('claims').innerHTML = claims.map((x, i) =>
-      `<div class="claim"><span><small>${x.expected === 'sat' ? 'Negative control · expected sat' : 'Claim ' + (i + 1)}</small>
-      ${escape(models[c.id].claims[i] || x.claim)}</span>
-      <code class="${x.passed ? 'good' : 'bad'}">${escape(x.verdict)}</code></div>`).join('');
+    const rules = claims.filter(x => x.expected !== 'sat'), mistakes = claims.length - rules.length;
+    status('proofSummary', !passed ? 'Some checks returned unexpected results.' :
+      'All ' + rules.length + ' rules hold.' +
+      (mistakes ? ' Z3 also caught all ' + mistakes + ' deliberate mistakes.' : ''), !passed);
+    const rows = claims.map((x, i) =>
+      claimRow(models[c.id].claims[i] || x.claim, x.verdict, x.passed, x.expected === 'sat' && 'Deliberate mistake')).join('');
+    // Fold a long list away unless something needs attention.
+    $('claims').innerHTML = passed && claims.length > 5 ?
+      '<details><summary>See all ' + claims.length + ' checks</summary>' + rows + '</details>' : rows;
   } catch (e) {
     if (active === c) status('proofSummary', e.message, true);
   } finally { if (active === c) $('prove').disabled = false; }
@@ -177,7 +166,7 @@ const exec = (inputs, incoming_alkanes = []) => vm.execute({ inputs, incoming_al
 const number = id => $(id).value.trim();
 function refreshQuote() {
   quote = null;
-  let text = 'Seed the pool first';
+  let text = 'Fund the pool first';
   if (vm && storage['/pool']) {
     try {
       const res = exec(['3', $('direction').value, number('amount')]);
@@ -220,20 +209,20 @@ function transact(inputs, incoming, message) {
   try {
     const response = exec(inputs, incoming);
     storage = response.storage;
-    const sent = response.outgoing_alkanes.map(a => fmt(BigInt(a.value)) + ' raw units of ' + a.block + ':' + a.tx);
+    const sent = response.outgoing_alkanes.map(a => 'sent ' + fmt(BigInt(a.value)) + ' units of ' + a.block + ':' + a.tx);
     status('receipt', response.ok ? [message, ...sent].join(' · ') :
-      'Rejected · ' + response.error_message + '. Storage unchanged.', response.aborted);
+      'Rejected: ' + response.error_message + '. Nothing changed.', response.aborted);
     renderState();
   } catch (e) { status('receipt', e.message, true); }
 }
-$('seed').onclick = () => transact(['0'], [asset('1', number('seedA')), asset('2', number('seedB'))], 'Pool seeded');
+$('seed').onclick = () => transact(['0'], [asset('1', number('seedA')), asset('2', number('seedB'))], 'Pool funded');
 $('direction').onchange = () => { $('minimum').value = '1'; refreshQuote(); };
 $('amount').oninput = refreshQuote;
 $('tight').onclick = () => { $('minimum').value = String(quote + 1n); };
 $('swap').onclick = () => {
   transact(['1', number('minimum'), '0'], [asset($('direction').value === '0' ? '1' : '2', number('amount'))], 'Swap accepted');
 };
-$('init').onclick = () => transact(['0'], [], 'Initialized with zero supply');
+$('init').onclick = () => transact(['0'], [], 'Started with zero supply');
 $('mint').onclick = () => transact(['77'], [], 'Minted 1,000 RT21');
 $('cap').onclick = () => {
   storage = { '/supply': hex(word('2100000000000000')) };
@@ -255,7 +244,7 @@ async function playground(c) {
   vm = undefined;
   editor(c);
   $('token').hidden = $('pool').hidden = $('reset').disabled = true;
-  status('vmStatus', 'Checking WASM checksum…');
+  status('vmStatus', 'Loading…');
   status('storage', '');
   status('receipt', '');
   try {
@@ -266,8 +255,8 @@ async function playground(c) {
     $('pool').hidden = c.id === token;
     $('reset').disabled = false;
     reset();
-    status('vmStatus', 'SHA-256 matched · ' + (c.id === token ? '8 display decimals' :
-      'Raw units · 0.30% fee · No deadline'));
+    status('vmStatus', c.id === token ? 'Each mint adds 1,000 RT21 until 21 million exist.' :
+      'Swaps pay a 0.30% fee. Amounts are in the smallest unit.');
   } catch (e) { if (active === c) status('vmStatus', e.message, true); }
 }
 
@@ -275,19 +264,20 @@ let verification = 0;
 function clearComparison() {
   verification++;
   status('match', '');
-  status('abi', 'Verify a candidate to decode its metadata.');
+  status('abi', 'Verify a file to list its methods.');
   $('compare').disabled = false;
 }
 function verifier(c) {
   clearComparison();
-  status('refName', 'SHA-256 of ' + c.wasm_path);
+  status('refName', 'SHA-256 of ' + c.wasm_path.split('/').at(-1));
   status('refHash', c.sha256);
   const v = c.verification;
-  const [proof, host, replay, outside] = proofEvidence(c);
+  const tests = c.logs['tests.log'] || '';
+  const blocks = /Three mined regtest blocks replayed/.test(tests) ? 3 : tests.match(/PASS (\d+) blocks\. Final pool custody/)?.[1];
   const evidence = [
-    ['Reference integrity', v.checksum_matches_manifest ? 'The reference file matches its repository checksum.' : 'No matching checksum.'],
-    ['Source', v.rattle], [proof[0], proof[2] + ' · ' + models[c.id].scope],
-    ['Compiled arithmetic', v.wasm], [host[0], host[2]], [replay[0], replay[2]], [outside[0], outside[2]],
+    ['Source', v.rattle], ['Math', v.z3 + '. ' + models[c.id].scope], ['Compiled code', v.wasm], ['Tests', v.execution],
+    ['Block replay', blocks ? blocks + ' Bitcoin regtest blocks, through a local indexer' : 'None recorded'],
+    ['Not covered', v.host],
   ];
   $('evidence').innerHTML = evidence.map(([title, detail]) =>
     '<div><b>' + title + '</b>' + escape(detail) + '</div>').join('');
@@ -321,21 +311,20 @@ $('compare').onclick = async () => {
   status('abi', 'Decoding…');
   try {
     const source = $('paste').value.replace(/\s/g, '');
-    if (!source) throw Error('Upload a file, paste bytes or load the reference first.');
+    if (!source) throw Error('Choose a file or paste its bytes first.');
     const key = /^(0x)?[a-f0-9]+$/i.test(source) ? 'target_hex' : 'target_base64';
     const result = await api('/api/verify', { reference: $('verifyBuild').value, [key]: source });
     if (seq !== verification) return;
     const { match, target, first_diff_offset, abi_match } = result;
-    $('match').innerHTML = `<h3 class="${match ? 'good' : 'bad'}">${match ? 'Exact byte match' : 'Byte mismatch'}</h3>
-      <p>${match ? 'SHA-256 matches' : 'First difference at byte offset ' + first_diff_offset + ' · SHA-256 differs'}.</p>
-      <code>${target.sha256}</code>
-      <p>${fmt(target.raw_bytes)} B raw · ${fmt(target.gzip_bytes)} B gzip · ABI ${abi_match ? 'matches' : 'unmatched'}</p>
-      <p class="small">${escape(result.gzip_method)}</p>`;
+    $('match').innerHTML = `<h3 class="${match ? 'good' : 'bad'}">${match ? 'Exact match' : 'Not a match'}</h3>
+      <p>${match ? 'Every byte is the same as our build.' : 'The first difference is at byte ' + fmt(first_diff_offset) + '.'}
+      Your file is ${fmt(target.raw_bytes)} bytes${match ? '' : abi_match ? ' and has the same methods' : ' and has different methods'}.</p>
+      <code>${target.sha256}</code>`;
     status('abi', target.meta_error || pretty(target.abi), !!target.meta_error);
   } catch (e) {
     if (seq === verification) {
       status('match', e.message, true);
-      status('abi', 'Metadata unavailable.');
+      status('abi', 'Could not read the file.');
     }
   } finally { if (seq === verification) $('compare').disabled = false; }
 };
@@ -353,6 +342,13 @@ const examples = {
   simulate_alkane: { contract: token, inputs: ['77'], storage: { '/supply': '00'.repeat(16) } },
   verify_bytecode: { reference: amm, target_path: 'contracts/amm/dist/amm.wasm' },
 };
+const toolText = {
+  list_contracts: 'List the contracts with their sizes, hashes and test records.',
+  read_contract: 'Read a contract’s source, methods, proofs and logs.',
+  prove_math: 'Run Z3 on a contract’s rules, or on your own formulas.',
+  simulate_alkane: 'Call a contract in a local simulator. No network.',
+  verify_bytecode: 'Compare a .wasm file with one of the builds.',
+};
 async function connect() {
   if (connected) return;
   $('test').disabled = true;
@@ -360,7 +356,7 @@ async function connect() {
     const setup = await api('/api/setup');
     if (setup.hosted) examples.verify_bytecode = { reference: amm, target_hex: '0061736d01000000' };
     else {
-      $('localHttp').hidden = $('localNode').hidden = false;
+      $('localServer').hidden = false;
       status('localClaude', 'claude mcp add --transport http rattle-alkanes ' + location.origin + '/mcp');
       status('localCodex', '[mcp_servers.rattle-alkanes]\ncommand = "node"\nargs = [' + JSON.stringify(setup.server) + ']');
     }
@@ -368,9 +364,10 @@ async function connect() {
     await rpc('notifications/initialized');
     const { tools } = await rpc('tools/list');
     $('tools').innerHTML = tools.map(t =>
-      `<details><summary>${escape(t.name)}</summary><p>${escape(t.description)}</p><pre>${escape(pretty(t.inputSchema))}</pre></details>`).join('');
+      `<div><dt>${escape(t.name)}</dt><dd>${escape(toolText[t.name] || t.description)}</dd></div>`).join('');
     $('tool').replaceChildren(...tools.map(t => new Option(t.name, t.name)));
     connected = true;
+    $('tool').onchange();
     $('test').disabled = false;
   } catch (e) { status('result', e.message, true); }
 }
@@ -404,7 +401,7 @@ function fromBase64(b64) {
 }
 
 const sourceInput = $('rtEditor');
-const studio = document.querySelector('.studio');
+const outputs = document.querySelector('.studio .outputs');
 let compileTimer, starter;
 function syncEditorScroll() {
   $('lineNumbers').scrollTop = sourceInput.scrollTop;
@@ -418,57 +415,59 @@ function renderEditor() {
 }
 sourceInput.onscroll = syncEditorScroll;
 
+// One download, shared by the home page and the compiler page. Retry after a failure.
+let compilerLoad;
+function getCompiler() {
+  compilerLoad ??= import('./compiler/rattle_alkanes_wasm.js').then(async mod => {
+    await mod.default();
+    return { mod, templates: JSON.parse(mod.list_templates()) };
+  });
+  compilerLoad.catch(() => { compilerLoad = undefined; });
+  return compilerLoad;
+}
 async function loadCompiler() {
   if (compilerMod) return;
-  status('compileStatus', 'Loading pure-Rust WASM compiler…');
-  const mod = await import('./compiler/rattle_alkanes_wasm.js');
-  await mod.default();
+  status('compileStatus', 'Loading the compiler…');
+  const { mod, templates } = await getCompiler();
+  if (compilerMod) return;
   compilerMod = mod;
-  const templates = JSON.parse(mod.list_templates());
   const select = $('compileTemplate');
   select.replaceChildren(...templates.map(t => new Option(t.title, t.id)));
-  select.value = 'amm';
+  select.value = 'token';
   select.onchange = $('resetTemplate').onclick = () => {
     const id = select.value;
     starter = templates.find(t => t.id === id);
     sourceInput.value = starter.source;
     sourceInput.scrollTo(0, 0);
-    status('templateDescription', starters[id].description);
     status('invariantEdit', '');
-    status('compileCli', 'ra new my-' + id + ' --template ' + id + ' && cd my-' + id + ' && ra build && ra prove && ra test');
     runBrowserCompile();
   };
-  for (const id of ['compileTemplate', 'compileRun', 'compileFmt', 'rtEditor', 'resetTemplate', 'breakInvariant']) $(id).disabled = false;
-  status('compilerTag', 'Pure-Rust compiler ready');
+  for (const id of ['compileTemplate', 'compileFmt', 'rtEditor', 'resetTemplate', 'breakInvariant']) $(id).disabled = false;
   select.onchange();
 }
 
 async function renderSummary(res, bytes) {
   $('compileSummary').hidden = false;
   status('compileSize', fmt(bytes.length) + ' B');
-  status('compileClaimCount', String(res.obligations.length));
   status('compileHash', res.sha256);
   const audit = auditStatus(res.audit);
   status('compileAudit', audit.label);
-  $('compileAudit').className = 'badge ' + audit.tone;
+  $('compileAudit').className = audit.tone;
   $('auditDetails').hidden = res.audit == null;
   status('auditReport', res.audit?.checks?.map(c =>
     (c.passed ? '✓ ' : '✕ ') + c.name.replaceAll('_', ' ') + ' · ' + c.detail).join('\n') || pretty(res.audit) || '');
-  status('compileWitness', '…');
   status('compileCost', '…');
-  status('compileEstimateNote', 'Measuring witness size…');
+  status('compileEstimateNote', '');
   try {
-    const { size, compressed, witness, sats } = await deployEstimate(bytes);
+    const { size, compressed, sats } = await deployEstimate(bytes);
     if (compiled !== res) return;
-    status('compileWitness', fmt(witness) + ' vB');
     status('compileCost', fmt(sats) + ' sats');
-    status('compileEstimateNote', fmt(size) + (compressed ? ' B gzip' : ' B raw (gzip unavailable)') +
-      ' ÷ 4, rounded up. The reveal estimate adds 150 vB. Commit fees, postage and change are separate.');
+    status('compileEstimateNote', 'Estimated from ' + fmt(size) + (compressed ? ' bytes compressed' : ' bytes uncompressed') +
+      ', for the reveal transaction only. This build is not audited.');
   } catch {
     if (compiled !== res) return;
     status('compileCost', '—');
-    status('compileWitness', '—');
-    status('compileEstimateNote', 'Could not estimate the compressed size in this browser.');
+    status('compileEstimateNote', 'Could not estimate the fee in this browser.');
   }
 }
 
@@ -527,18 +526,17 @@ function clearReturnData() {
 
 function clearCompiled() {
   clearTimeout(compileTimer);
-  studio.removeAttribute('aria-busy');
-  for (const panel of studio.querySelectorAll('.outputs, .output-files')) panel.inert = false;
+  outputs.removeAttribute('aria-busy');
+  outputs.inert = false;
   compiled = compiledBytes = compiledVm = null;
   compiledStorage = {};
   $('compileProve').disabled = $('compileDownload').disabled = $('compileReset').disabled = true;
-  $('compileSummary').hidden = $('compileCallBox').hidden = $('viewClaims').hidden = true;
+  $('compileSummary').hidden = $('compileCallBox').hidden = $('auditDetails').hidden = true;
   $('compileTabs').replaceChildren();
   $('compileClaims').replaceChildren();
-  status('compileOutput', '');
+  for (const id of ['compileOutput', 'compileHash', 'compileEstimateNote', 'proofStatus']) status(id, '');
   status('compileReceipt', '');
-  status('compileMetrics', 'Not compiled');
-  status('compileVmStatus', 'Compile successfully to start a new simulation.');
+  status('compileVmStatus', 'Fix the error to run this contract.');
   clearReturnData();
   renderCompiledStorage();
 }
@@ -547,6 +545,7 @@ function runBrowserCompile() {
   if (!compilerMod) return;
   clearCompiled();
   renderEditor();
+  status('templateDescription', sourceInput.value === starter.source ? starters[starter.id].description : '');
   try {
     const res = JSON.parse(compilerMod.compile_rattle(sourceInput.value));
     if (!res.ok) {
@@ -559,24 +558,22 @@ function runBrowserCompile() {
     compiledBytes = bytes;
     compiledVm = host;
     renderSummary(res, bytes);
-    status('compileMetrics', fmt(bytes.length) + ' B · ' + res.obligations.length + ' claims');
-    status('compileStatus', 'Compiled ' + res.contract_name + '. ' +
-      (res.obligations.length ? 'Run Z3 to check the generated claims.' : 'No proof claims generated.'));
+    status('compileStatus', 'Compiled ' + res.contract_name + ' to ' + fmt(bytes.length) + ' bytes.');
+    renderClaims(res);
+    if (!res.obligations.length) status('proofStatus', 'This contract has no rules to prove yet.');
     renderCompiledTabs(res, bytes);
     $('compileProve').disabled = !res.obligations.length;
     $('compileDownload').disabled = $('compileReset').disabled = false;
     $('compileMethod').replaceChildren(...res.abi.methods.map((m, i) =>
-      new Option('[' + m.opcode + '] ' + m.name + '(' + m.params.map(p => p.name).join(', ') + ') → ' + m.returns, String(i))));
+      new Option(m.name + ' · opcode ' + m.opcode, String(i))));
     $('compileCallBox').hidden = !res.abi.methods.length;
     renderCompiledMethodForm();
     const first = res.abi.methods[0]?.name;
-    status('compileVmStatus', first === 'seed' ? 'Run seed with the sample assets, then select state to inspect reserves.' :
-      first === 'initialize' ? 'Run initialize once, then choose another method. Recompiling clears storage.' :
-      'Each compile starts a fresh simulation with empty storage.');
+    status('compileVmStatus', first === 'seed' ? 'Run seed first. It has sample tokens filled in.' :
+      first === 'initialize' ? 'Run initialize first, then try another method.' : 'Editing the code clears storage.');
     return res;
   } catch (e) {
     clearCompiled();
-    status('compileMetrics', 'Compile error', true);
     status('compileStatus', e.message, true);
   }
 }
@@ -585,21 +582,18 @@ sourceInput.oninput = () => {
   renderEditor();
   clearTimeout(compileTimer);
   compiled = null;
-  studio.setAttribute('aria-busy', 'true');
-  for (const panel of studio.querySelectorAll('.outputs, .output-files')) panel.inert = true;
+  outputs.setAttribute('aria-busy', 'true');
+  outputs.inert = true;
   $('compileProve').disabled = $('compileDownload').disabled = true;
-  $('viewClaims').hidden = true;
-  $('compileClaims').replaceChildren();
   status('invariantEdit', '');
-  status('compileStatus', 'Recompiling edits…');
+  status('compileStatus', 'Compiling…');
   compileTimer = setTimeout(runBrowserCompile, 350);
 };
-$('compileRun').onclick = runBrowserCompile;
 $('compileFmt').onclick = () => {
   const res = JSON.parse(compilerMod.format_rattle(sourceInput.value));
   if (!res.ok) {
     clearCompiled();
-    status('compileStatus', 'Format error at line ' + res.error.line + ' · ' + res.error.message, true);
+    status('compileStatus', 'Line ' + res.error.line + ' · ' + res.error.message, true);
     return;
   }
   sourceInput.value = res.formatted;
@@ -609,14 +603,14 @@ $('breakInvariant').onclick = () => {
   const id = $('compileTemplate').value;
   const changed = breakInvariant(sourceInput.value, id);
   if (!changed) {
-    status('invariantEdit', 'Starter formula already changed. Reset Template to try the example again.');
+    status('invariantEdit', 'You already changed this line. Press Reset to start again.');
     return;
   }
   sourceInput.value = changed.source;
   const result = runBrowserCompile();
   const lineHeight = parseFloat(getComputedStyle(sourceInput).lineHeight);
   sourceInput.scrollTo(0, Math.max(0, changed.line - 4) * lineHeight);
-  status('invariantEdit', 'Line ' + changed.line + ' · ' + starters[id].change);
+  status('invariantEdit', 'Line ' + changed.line + ': ' + starters[id].change);
   if (result?.obligations.length) proveCompiled();
 };
 $('compileDownload').onclick = () => {
@@ -628,53 +622,49 @@ $('compileDownload').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+// Plain-English rules fit only the untouched starter or its demo mistake.
+function starterRules() {
+  return sourceInput.value === starter.source || sourceInput.value === breakInvariant(starter.source, starter.id)?.source
+    ? starters[starter.id].rules : null;
+}
+// Show the rules a person wrote. Fold away the checks the compiler adds, unless one fails.
+function renderClaims(build, results) {
+  const rules = starterRules(), main = [], rest = [];
+  build.obligations.forEach((claim, i) => {
+    const verdict = results?.[i].verdict, passed = verdict === 'unsat';
+    const written = rules ? rules[claim.name] : !/\.(no_overflow|no_div_zero|call_requires|compiled)\./.test(claim.name);
+    const row = claimRow(rules?.[claim.name] || claim.description, verdict, passed);
+    (written || verdict && !passed ? main : rest).push(row);
+  });
+  $('compileClaims').innerHTML = main.join('') + (rest.length ? '<details><summary>' + rest.length +
+    (main.length ? ' more' : '') + ' automatic checks</summary>' + rest.join('') + '</details>' : '');
+}
 async function proveCompiled() {
   const build = compiled;
   if (!build) return;
   $('compileProve').disabled = true;
-  $('viewClaims').hidden = true;
-  status('compileStatus', 'Running Z3 on ' + build.obligations.length + ' generated claims…');
-  $('compileClaims').replaceChildren();
+  $('proofStatus').classList.remove('good');
+  status('proofStatus', 'Running Z3…');
   try {
     const { claims } = await api('/api/prove', { smt2: build.smt2 });
     // A template change or edit must invalidate the in-flight proof result.
     if (compiled !== build) return;
-    if (claims.length !== build.obligations.length) throw Error('Incomplete proof response. Run Z3 again.');
-    const passed = claims.filter(c => c.verdict === 'unsat').length;
-    const failed = claims.filter(c => c.verdict === 'sat').length;
-    const first = claims.findIndex(c => c.verdict === 'sat');
-    // Only explain known rules on the exact starter or its demo mutation.
-    const rules = sourceInput.value === starter.source || sourceInput.value === breakInvariant(starter.source, starter.id)?.source
-      ? starters[starter.id].rules : {};
-    const summary = failed ? 'Z3 found a counterexample (sat). ' + failed +
-      (failed === 1 ? ' claim failed. ' : ' claims failed. ') +
-      (rules[build.obligations[first].name] || build.obligations[first].name) :
-      passed === claims.length ? 'Z3 proved all ' + passed + ' claims (unsat). No counterexample exists within the stated assumptions.' :
-      'Z3 proved ' + passed + ' of ' + claims.length + ' claims. An unknown result is inconclusive.';
-    status('compileStatus', summary, passed !== claims.length);
-    $('compileClaims').innerHTML = '<h3>Proof results</h3><p class="small">Each claim expects unsat. A sat result means an allowed input breaks the rule.</p>' +
-      claims.map((c, i) => {
-        const claim = build.obligations[i];
-        return '<div class="claim"><span><small>' + escape(claim.name) + '</small>' + escape(rules[claim.name] || claim.description) +
-          '</span><code class="' + (c.verdict === 'unsat' ? 'good' : 'bad') + '">' + escape(c.verdict) + '</code></div>';
-      }).join('');
-    $('viewClaims').hidden = false;
+    const result = proofSummary(claims, build.obligations.length);
+    status('proofStatus', result.text + '.', result.state === 'failed');
+    $('proofStatus').classList.toggle('good', result.state === 'passed');
+    renderClaims(build, claims);
   } catch (e) {
-    if (compiled === build) status('compileStatus', e.message, true);
+    if (compiled === build) status('proofStatus', e.message, true);
   } finally {
     if (compiled === build) $('compileProve').disabled = false;
   }
 }
 $('compileProve').onclick = proveCompiled;
-$('viewClaims').onclick = () => {
-  $('compileClaims').focus({ preventScroll: true });
-  $('compileClaims').scrollIntoView({ block: 'start' });
-};
 $('compileMethod').onchange = renderCompiledMethodForm;
 $('compileReset').onclick = () => {
   compiledStorage = {};
   clearReturnData();
-  status('compileReceipt', 'Simulation storage cleared.');
+  status('compileReceipt', 'Storage cleared.');
   renderCompiledStorage();
 };
 $('compileExec').onclick = () => {
@@ -686,14 +676,14 @@ $('compileExec').onclick = () => {
     const inputs = [String(method.opcode), ...args];
     const incoming = $('compileIncoming').value.split('\n').map(s => s.trim()).filter(Boolean).map(line => {
       const [block, tx, value, extra] = line.split(':').map(x => x.trim());
-      if (!block || !tx || !value || extra !== undefined) throw Error('Incoming alkane must be block:tx:amount');
+      if (!block || !tx || !value || extra !== undefined) throw Error('Write each token as block:tx:amount');
       return { block, tx, value };
     });
     const res = compiledVm.execute({ inputs, incoming_alkanes: incoming, storage: compiledStorage });
     compiledStorage = res.storage;
     const parts = [];
     if (res.ok) {
-      parts.push(`OK · ${method.name}`);
+      parts.push(`${method.name} worked`);
       if (res.return_data_hex) {
         const raw = unhex(res.return_data_hex);
         $('returnData').hidden = false;
@@ -707,12 +697,12 @@ $('compileExec').onclick = () => {
           status('compiledReserveB', fmt(pool.reserveB));
           status('compiledProduct', fmt(pool.product));
           $('compiledPool').hidden = false;
-          parts.push('Pool state · 96 bytes · reserves in raw units');
+          parts.push('pool state below');
         } else parts.push('returned ' + raw.length + ' bytes');
       }
       for (const t of res.outgoing_alkanes) parts.push(`sent ${fmt(BigInt(t.value))} of ${t.block}:${t.tx}`);
     } else {
-      parts.push(`Reverted · ${res.error_message}`);
+      parts.push(`Rejected: ${res.error_message}`);
     }
     status('compileReceipt', parts.join(' · '), res.aborted);
     renderCompiledStorage();
@@ -721,47 +711,54 @@ $('compileExec').onclick = () => {
   }
 };
 
-const views = ['explore', 'playground', 'compile', 'verify', 'mcp'];
-function route() {
+const views = ['home', 'playground', 'compile', 'verify', 'mcp'];
+let catalog;
+async function loadCatalog() {
+  const data = await api('/api/contracts');
+  contracts = new Map(data.map(c => [c.id, c]));
+  for (const select of ['playBuild', 'verifyBuild']) $(select).replaceChildren(...data.map(c => new Option(c.name, c.id)));
+  $('playBuild').onchange = () => { location.hash = 'playground/' + $('playBuild').value; };
+  $('verifyBuild').onchange = () => { location.hash = 'verify/' + $('verifyBuild').value; };
+}
+let visit = 0;
+async function route() {
+  const seq = ++visit;
   const [page, id] = location.hash.slice(1).split('/');
-  const view = views.includes(page) ? page : 'explore';
-  for (const name of views) $(name).hidden = view !== name;
+  const view = views.includes(page) ? page : 'home';
+  const waits = view === 'playground' || view === 'verify';
+  for (const name of views) $(name).hidden = view !== name || waits && !contracts;
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash === '#' + view) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  if (view === 'playground' || view === 'verify') {
+  window.scrollTo(0, 0);
+  $('loading').hidden = !waits || !!contracts;
+  if (waits) {
+    try {
+      status('loading', 'Loading contracts…');
+      await (catalog ??= loadCatalog());
+    } catch (e) {
+      catalog = undefined;
+      if (seq === visit) status('loading', e.message, true);
+      return;
+    }
+    if (seq !== visit) return;
+    $('loading').hidden = true;
+    $(view).hidden = false;
     const select = $(view === 'playground' ? 'playBuild' : 'verifyBuild');
     if (contracts.has(id)) select.value = id;
     const c = contracts.get(select.value);
     if (view === 'playground') playground(c);
     else verifier(c);
   }
-  if (view === 'compile') loadCompiler().catch(e => {
-    status('compilerTag', 'Compiler unavailable', true);
-    status('compileStatus', e.message, true);
-  });
-  if (view === 'mcp') connect();
-  window.scrollTo(0, 0);
-}
-
-async function start() {
-  const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
-  const envBadge = document.querySelector('header .local');
-  if (envBadge) envBadge.textContent = isLocal ? 'Local' : 'Test assets only';
-  const data = await api('/api/contracts');
-  contracts = new Map(data.map(c => [c.id, c]));
-  for (const select of ['estimateBuild', 'playBuild', 'verifyBuild']) {
-    $(select).replaceChildren(...data.map(c => new Option(c.name, c.id)));
+  if (view === 'compile') {
+    try {
+      await loadCompiler();
+      const select = $('compileTemplate');
+      if (seq === visit && starters[id] && select.value !== id) { select.value = id; select.onchange(); }
+    } catch (e) { status('compileStatus', e.message, true); }
   }
-  $('playBuild').value = amm;
-  $('playBuild').onchange = () => { location.hash = 'playground/' + $('playBuild').value; };
-  $('verifyBuild').onchange = () => { location.hash = 'verify/' + $('verifyBuild').value; };
-  $('cards').innerHTML = data.map(card).join('');
-  status('count', String(data.length));
-  estimate();
-  $('loading').hidden = true;
-  window.addEventListener('hashchange', route);
-  route();
+  if (view === 'mcp') connect();
 }
-start().catch(e => { $('loading').hidden = false; status('loading', e.message, true); });
+window.addEventListener('hashchange', route);
+route();

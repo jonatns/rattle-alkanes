@@ -10,11 +10,11 @@ try {
   mkdirSync(join(out, 'api', 'wasm'), { recursive: true });
   mkdirSync(join(out, 'compiler'), { recursive: true });
 
-  for (const file of ['index.html', 'styles.css', 'app.js', 'guides.mjs']) {
+  for (const file of ['index.html', 'styles.css', 'app.js', 'guides.mjs', 'favicon.svg', 'horizon.svg']) {
     cpSync(join(root, 'web', file), join(out, file));
   }
   cpSync(join(root, 'mcp', 'host.mjs'), join(out, 'host.mjs'));
-  cpSync(join(root, 'web', 'compiler'), join(out, 'compiler'), { recursive: true });
+  for (const dir of ['compiler', 'fonts']) cpSync(join(root, 'web', dir), join(out, dir), { recursive: true });
 
   const fullCatalog = catalog(true);
   writeFileSync(join(out, 'api', 'contracts.json'), JSON.stringify(fullCatalog));

@@ -1,6 +1,6 @@
 [package]
 name = "rattle-alkanes-compiler"
-description = "Compiler from the Rattle-inspired ra language to Alkanes WebAssembly, Z3 SMT emitter, formatter, and TypeScript client generator"
+description = "Rattle Alkanes compiler for a Rattle-inspired contract language with WebAssembly output, Z3 checks, formatting, and TypeScript client generation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

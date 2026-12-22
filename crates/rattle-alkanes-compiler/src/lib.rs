@@ -1,4 +1,4 @@
-//! Compiler from the Rattle-inspired `ra` language to Alkanes WebAssembly.
+//! The Rattle Alkanes compiler translates a Rattle-inspired language to WebAssembly for Alkanes.
 //!
 //! Compiles `.rt` contracts directly to validated Alkanes WebAssembly bytecode,
 //! synthesizes Z3 `QF_NIA` `.smt2` proof obligations from `requires`/`ensures`/`prove!`,

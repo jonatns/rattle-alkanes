@@ -1,10 +1,10 @@
-# rattle-alkanes
+# Rattle Alkanes
 
-`ra` compiles smart contracts for [Alkanes](https://github.com/kungfuflex/alkanes-rs), a Bitcoin metaprotocol. You write the contract and its rules in one `.rt` file. `ra` turns it into WebAssembly and asks the Z3 solver to look for any input that breaks a rule.
+Rattle Alkanes is a language and compiler for smart contracts on [Alkanes](https://github.com/kungfuflex/alkanes-rs), a Bitcoin metaprotocol. Write the contract and its rules in one `.rt` file. Use the browser or the `ra` CLI to compile it to WebAssembly and ask Z3 to look for inputs that break a rule.
 
 **Experimental and unaudited. Use test assets only.** See [mainnet readiness](docs/MAINNET_READINESS.md).
 
-The `.rt` language is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), but it is a separate, smaller language with its own compiler. Real Rattle files do not compile with `ra`, and `ra` does not use Rattle's prover.
+The language draws on [Anthropic's Rattle](https://github.com/anthropics/rattle). The two languages share the `.rt` file extension but have different syntax and proof systems. The Rattle Alkanes compiler cannot compile upstream Rattle files.
 
 ## Start
 
@@ -85,7 +85,7 @@ npm ci --ignore-scripts && npm test
 
 | Folder | Contents |
 | --- | --- |
-| [`crates/`](crates) | The `ra` compiler, command line, test VM and browser build |
+| [`crates/`](crates) | The compiler, `ra` CLI, test VM and browser build |
 | [`web/`](web), [`api/`](api), [`mcp/`](mcp) | Site, hosted API and reference contract tools |
 | [`contracts/`](contracts) | The two reference contracts and their shared test indexer |
 | [`docs/`](docs) | Mainnet readiness and security review |

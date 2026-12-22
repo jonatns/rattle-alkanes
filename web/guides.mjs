@@ -2,7 +2,7 @@
 // its model's check-sat order, including the deliberate negative controls.
 export const models = {
   'aspane-token': {
-    scope: 'An independent model checks how each 1,000 RT21 mint changes supply. It does not model the token adapter or transfers.',
+    scope: 'These rules cover how each 1,000 RT21 mint changes supply. They do not cover transfers or the compiled contract.',
     claims: [
       'A mint cannot push supply above 21 million RT21.',
       'When there is room, one mint adds exactly 1,000 RT21.',
@@ -10,7 +10,7 @@ export const models = {
     ],
   },
   amm: {
-    scope: 'These integer claims cover swaps, liquidity shares and accounting. The hand-written WASM assembly is separate. The last three controls model faulty pool rules.',
+    scope: 'These rules cover the math behind swaps, liquidity shares and accounting. The compiled contract is outside this proof.',
     claims: [
       'The initial reserve product fits in the available bits and its square root is in the search range.',
       'Each step in the square-root search keeps the correct answer in range.',
@@ -40,7 +40,7 @@ export const models = {
 
 export const starters = {
   counter: {
-    description: 'Proves increments add exactly the requested amount and updates keep the count within its cap.',
+    description: 'Each increment must add the requested amount and keep the count within its cap.',
     pattern: /^([ \t]*)current\s*\+\s*delta[ \t]*$/m,
     replacement: '$1current + delta + 1',
     change: 'Added one extra count per increment. A valid increment can now exceed MAX_COUNT.',
@@ -54,7 +54,7 @@ export const starters = {
     },
   },
   token: {
-    description: 'Proves a mint adds 1,000 RT21 when there is room and never exceeds 21 million tokens.',
+    description: 'Each mint must add 1,000 RT21 or stop at the 21 million cap.',
     pattern: /if\s+s\s*\+\s*MINT_AMOUNT\s*<=\s*MAX_SUPPLY/,
     replacement: 'if s <= MAX_SUPPLY',
     change: 'Removed the mint amount from the cap check. A mint can now succeed at MAX_SUPPLY.',
@@ -70,7 +70,7 @@ export const starters = {
     },
   },
   amm: {
-    description: 'Proves the quote is the largest whole-unit payout allowed by the 0.30% fee and cannot drain the pool.',
+    description: 'The quote must pay as much as the 0.30% fee allows without draining the pool.',
     // Keep FEE_FACTOR unchanged in the specification. Changing the constant
     // everywhere would silently change the rule as well as the implementation.
     pattern: /let\s+num\s*=\s*FEE_FACTOR\s*\*\s*dx\s*\*\s*y/,
@@ -93,11 +93,21 @@ export function breakInvariant(source, id) {
   return { source: changed, line: source.slice(0, index).split('\n').length };
 }
 
+// An inconclusive search is different from a counterexample.
+export function proofSummary(claims, expected) {
+  if (!expected || claims.length !== expected) throw Error('Incomplete proof response. Run Z3 again.');
+  const failed = claims.filter(c => c.verdict === 'sat').length;
+  const checks = n => n === 1 ? '1 check' : n + ' checks';
+  if (failed) return { state: 'failed', text: checks(failed) + ' failed' };
+  if (claims.some(c => c.verdict !== 'unsat')) return { state: 'unknown', text: 'Proof inconclusive' };
+  return { state: 'passed', text: checks(expected) + ' passed' };
+}
+
 export function auditStatus(audit) {
   if (audit == null) return { label: 'No report', tone: '' };
   const passed = audit.passed;
-  if (passed === true) return { label: 'Checks passed', tone: 'proved' };
-  if (passed === false) return { label: 'Checks failed', tone: 'bad' };
+  if (passed === true) return { label: 'Passed', tone: 'proved' };
+  if (passed === false) return { label: 'Failed', tone: 'bad' };
   return { label: 'See report', tone: '' };
 }
 

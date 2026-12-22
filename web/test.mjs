@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createHost, hex, u128, unhex, word } from '../mcp/host.mjs';
-import { auditStatus, breakInvariant, decodePool, deployEstimate, models, starters } from './guides.mjs';
+import { auditStatus, breakInvariant, decodePool, deployEstimate, models, proofSummary, starters } from './guides.mjs';
 
 const server = spawn(process.execPath, [fileURLToPath(new URL('serve.mjs', import.meta.url)), '--port', '0'],
   { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -31,25 +31,20 @@ try {
   assert.match(csp, /^default-src 'self'; script-src 'self' 'wasm-unsafe-eval';/);
   assert(!csp.includes("'unsafe-inline'") && !csp.includes("'unsafe-eval'"));
   const html = await index.text();
-  for (const id of ['explore', 'playground', 'compile', 'verify', 'mcp']) assert(html.includes('id="' + id + '"'));
+  for (const id of ['home', 'playground', 'compile', 'verify', 'mcp']) assert(html.includes('id="' + id + '"'));
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
   assert.equal(ids.length, new Set(ids).size, 'Duplicate DOM IDs');
-  for (const id of ['readiness', 'runModels', 'modelSummary', 'estimateBuild', 'rate', 'rattleCost', 'rustCost', 'compileTemplate', 'templateDescription',
-    'rtEditor', 'breakInvariant', 'resetTemplate', 'compileSize', 'compileWitness', 'compileCost', 'compileHash',
-    'compileAudit', 'compileClaimCount', 'compiledPool', 'assetA', 'assetB', 'compiledReserveA', 'compiledReserveB',
-    'compiledProduct', 'returnHex', 'compileCli', 'proofGuide', 'refHash', 'hostedUrl', 'raInstall']) assert(ids.includes(id), id);
-  for (const phrase of ['Write .rt invariants', 'Prove math with Z3', 'Verify byte-for-byte', 'Mainnet Readiness Gates',
-    'Not ready for mainnet', '512 pages', 'Independent third-party audit', 'Signet and indexer pin verification', 'Hardware-wallet PSBT',
-    'Break Invariant (Test Z3)', 'Reset Template', 'Negative controls', 'https://rattle-alkanes.vercel.app/mcp',
+  for (const phrase of ['Not ready for mainnet', 'Test assets only', 'Unaudited', 'https://rattle-alkanes.vercel.app/mcp',
     'cargo install --locked --path crates/rattle-alkanes-cli\nra mcp']) assert(html.includes(phrase), phrase);
-  for (const id of ['compileCli', 'compileHash', 'returnHex', 'hostedUrl', 'claude', 'codex', 'raInstall', 'localClaude', 'localCodex'])
-    assert(html.includes('data-copy="' + id + '"'), id);
+  for (const [, id] of html.matchAll(/data-(?:copy|pane)="([^"]+)"/g)) assert(ids.includes(id), 'Missing element #' + id);
   for (const file of ['app.js', 'guides.mjs', 'host.mjs', 'styles.css', 'compiler/rattle_alkanes_wasm.js']) assert((await (await get('/' + file)).text()).length > 500);
+  for (const image of ['favicon', 'horizon'])
+    assert.equal((await get('/' + image + '.svg')).headers.get('content-type'), 'image/svg+xml');
+  for (const font of ['newsreader', 'instrument-sans'])
+    assert.equal((await get('/fonts/' + font + '.woff2')).headers.get('content-type'), 'font/woff2');
   const app = await (await get('/app.js')).text();
   for (const [, id] of app.matchAll(/\$\('([^']+)'\)/g)) assert(ids.includes(id), 'Missing element #' + id);
-  for (const phrase of ['Z3 Proved', 'WASM Tested', 'Regtest Replayed', 'Regtest Pending', 'Outside Proof Scope',
-    'ra new my-', 'ra build && ra prove && ra test']) assert(app.includes(phrase), phrase);
-  console.log('PASS  Strict CSP, DOM bindings, readiness and proof labels, studio controls and copyable setup');
+  console.log('PASS  Strict CSP, DOM bindings, mainnet warning and copyable setup');
   const compilerWasm = await get('/compiler/rattle_alkanes_wasm_bg.wasm');
   assert.equal(compilerWasm.headers.get('content-type'), 'application/wasm');
   const compilerWasmBytes = Buffer.from(await compilerWasm.arrayBuffer());
@@ -64,6 +59,10 @@ try {
   assert.equal(auditStatus({}).tone, '');
   assert.equal(auditStatus({ passed: true }).tone, 'proved');
   assert.equal(auditStatus({ passed: false }).tone, 'bad');
+  assert.throws(() => proofSummary([], 0), /Incomplete/);
+  assert.throws(() => proofSummary([{ verdict: 'unsat' }], 2), /Incomplete/);
+  assert.equal(proofSummary([{ verdict: 'unsat' }, { verdict: 'unknown' }], 2).state, 'unknown');
+  assert.equal(proofSummary([{ verdict: 'sat' }, { verdict: 'unknown' }], 2).text, '1 check failed');
   for (const { id, source } of templates) {
     assert(starters[id].description.length > 30);
     const compile = text => JSON.parse(compilerMod.compile_rattle(text));
@@ -78,6 +77,9 @@ try {
     const clean = await post('/api/prove', { smt2: original.smt2 });
     assert.equal(clean.claims.length, original.obligations.length);
     assert(clean.claims.every(c => c.verdict === 'unsat'), id);
+    const summary = proofSummary(clean.claims, original.obligations.length);
+    assert.equal(summary.state, 'passed');
+    if (id === 'token') assert(html.includes('>' + summary.text + '<'), 'Home check count is out of date');
     const mutation = breakInvariant(source, id);
     assert(mutation.line > 1);
     assert.equal(breakInvariant(mutation.source, id), null);
@@ -85,9 +87,24 @@ try {
     assert(broken.ok && broken.sha256 !== original.sha256, id);
     const proof = await post('/api/prove', { smt2: broken.smt2 });
     assert(proof.claims.some(c => c.verdict === 'sat'), id + ' mutation must produce a counterexample');
+    assert.equal(proofSummary(proof.claims, broken.obligations.length).state, 'failed');
     assert.equal(compile(source).wasm_base64, original.wasm_base64, 'Reset must reproduce ' + id);
   }
   console.log('PASS  All starters reproduce, prove unsat and produce real sat counterexamples after edits');
+  // The home page demo shows part of a real starter. Keep it that way.
+  const shown = html.match(/<pre id="demoSource"[^>]*>([^]*?)<\/pre>/)[1].replaceAll('&lt;', '<').replaceAll('&gt;', '>');
+  const flat = text => text.replace(/\s+/g, ' ').trim();
+  const sample = templates.find(t => t.id === 'token').source;
+  assert(flat(sample).includes(flat(shown)), 'Home example differs from the token starter');
+  assert(flat(breakInvariant(sample, 'token').source).includes(flat(breakInvariant(shown, 'token').source)), 'Home bug differs from the starter bug');
+  const mintAtCap = text => createHost(Buffer.from(JSON.parse(compilerMod.compile_rattle(text)).wasm_base64, 'base64'), ['2', '3'])
+    .execute({ inputs: ['77'], storage: { '/supply': hex(word('2100000000000000')) } });
+  const cappedMint = mintAtCap(sample);
+  assert.equal(cappedMint.error_message, 'supply cap reached');
+  const supply = u128(unhex(cappedMint.storage['/supply'])) / 100000000n;
+  assert(html.includes('>Mint rejected<') && html.includes('>' + supply.toLocaleString('en-US') + '<'));
+  assert.equal(mintAtCap(breakInvariant(sample, 'token').source).storage['/supply'], hex(word('2100100000000000')));
+  console.log('PASS  Home demo matches the token starter, and its bug really mints past the cap');
   const compiledAmm = JSON.parse(compilerMod.compile_rattle(templates.find(t => t.id === 'amm').source));
   assert(compiledAmm.ok && compiledAmm.wasm_size > 0 && compiledAmm.obligations.length >= 6);
   const compiledProof = await post('/api/prove', { smt2: compiledAmm.smt2 });

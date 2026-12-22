@@ -11,6 +11,10 @@ const files = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/guides.mjs', ['guides.mjs', 'text/javascript; charset=utf-8']],
   ['/host.mjs', ['../mcp/host.mjs', 'text/javascript; charset=utf-8']],
+  ['/horizon.svg', ['horizon.svg', 'image/svg+xml']],
+  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+  ['/fonts/newsreader.woff2', ['fonts/newsreader.woff2', 'font/woff2']],
+  ['/fonts/instrument-sans.woff2', ['fonts/instrument-sans.woff2', 'font/woff2']],
   ['/compiler/rattle_alkanes_wasm.js', ['compiler/rattle_alkanes_wasm.js', 'text/javascript; charset=utf-8']],
   ['/compiler/rattle_alkanes_wasm_bg.wasm', ['compiler/rattle_alkanes_wasm_bg.wasm', 'application/wasm']],
 ]);
