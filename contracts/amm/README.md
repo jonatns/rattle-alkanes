@@ -120,6 +120,3 @@ adds liquidity with a refund of the excess, and redeems the seeder's shares.
 After each step it compares the pool's stored reserves with the indexer's own
 token ledger. At the end every issued unit is accounted for. To record a fresh
 chain with `bitcoind` and `bitcoin-cli` on PATH, run `npm run amm:regtest`.
-
-[The Rattle specification](spec/src/main.rt) restates the arithmetic in Rattle.
-It has never been compiled or proved and is not used to build the contract.
